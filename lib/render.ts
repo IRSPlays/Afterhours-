@@ -1,6 +1,6 @@
 // Canvas renderer for the "fake AR" layer: things are placed on top of the live camera
 // using GPS distance + compass bearing, like a heads-up display.
-import { depthHides, drawOccluded, mapBlocked, mapVisibility, occlusion, type Box } from "./occlusion";
+import { depthHides, drawOccluded, occlusion, type Box } from "./occlusion";
 import type { DepthGrid } from "./xr";
 import { HFOV, LIGHT_CONE, POP_TIME, VIEW_DIST, GRAB_TIME, scaleOf } from "./config";
 import { angleDiff, bearing, dist, type Vec } from "./geo";
@@ -809,16 +809,13 @@ export function drawWorld(v: View) {
       if (!p.visible || p.d > 40) continue;
       const l = lightAt(v, p.rel, p.d);
       const close = p.d < 3 || m.grab > 0; // never hide what's about to grab you
-      // no depth map: hide it if the line to it crosses ground nobody walked (a wall or a structure)
-      const seen = depth || close || !occlusion.on ? 1 : mapVisibility(m.id, mapBlocked(s.crumbs, v.me, at), v.dt);
-      if (seen < 0.02) continue;
       list.push({
         d: p.d,
         box: close ? undefined : boxOf(p, 40, 0.45),
         draw: () => {
           if (v.three) return;
           ctx.save();
-          ctx.globalAlpha = fade(p.d) * seen;
+          ctx.globalAlpha = fade(p.d);
           drawGuest(ctx, p.x, p.y, p.size, {
             t, l: Math.max(l, m.state === "lit" ? 0.9 : 0), lit: m.lit / POP_TIME, grab: m.grab / GRAB_TIME,
             hunting: m.state === "hunt", moving: m.state !== "lit", tint: m.tint, seed: m.id.charCodeAt(1),

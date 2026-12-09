@@ -15,6 +15,7 @@ import type { GameEvent, GameState, Phase } from "@/lib/types";
 import { enableSensors } from "./Lobby";
 import { XRTracker, xrSupported } from "@/lib/xr";
 import { occlusion } from "@/lib/occlusion";
+import { camDepth } from "@/lib/camdepth";
 import { perf, RES_K, setLow, setRes, type Res } from "@/lib/perf";
 import { useWakeLock } from "@/lib/wakelock";
 
@@ -477,7 +478,9 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       sensors.startCamera(video.current).then(() => setHasCam(!!sensors.stream));
     }
     // debug handle for testing (open the page with ?debug)
-    if (location.search.includes("debug")) Object.assign(window, { __afterhours: session, __sound: sound, __w3d: world3d });
+    if (location.search.includes("debug")) Object.assign(window, { __afterhours: session, __sound: sound, __w3d: world3d, __depth: camDepth });
+    // camera depth model for hiding monsters behind real things (downloads ~19 MB once, then cached)
+    if (occlusion.on && session.move !== "ar") camDepth.start();
     setHasCam(!!sensors.stream);
 
     const st = session.state;
@@ -753,7 +756,9 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
         if (W3) W3.blur = !perf.low;
         if (W3 && basis) {
           const beamK = flashOn ? (battery < 20 && Math.random() < 0.15 ? 0.3 + Math.random() * 0.5 : 1) : 0;
-          W3.render({ basis, s, t: now, dt, dark, flashOn, beam: beamK, jump: jump.current, shown: shownPos });
+          const occ = occlusion.on && (!!sensors.stream || location.search.includes("depthwasm"));
+          if (occ) camDepth.capture(video.current, basis);
+          W3.render({ basis, s, t: now, dt, dark, flashOn, beam: beamK, jump: jump.current, shown: shownPos, depth: occ ? camDepth.latest : null });
         }
       }
 
@@ -1357,7 +1362,20 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
               </div>
             </div>
             <div className="field">
-              <label>HIDE MONSTERS BEHIND WALLS · {xr.current?.depthSupported ? "AR DEPTH" : "FROM THE WALKED MAP"}</label>
+              <label>
+                HIDE MONSTERS BEHIND WALLS ·{" "}
+                {xr.current
+                  ? xr.current.depthSupported
+                    ? "AR DEPTH"
+                    : "NEEDS ARCORE DEPTH"
+                  : camDepth.state === "loading"
+                    ? `CAMERA AI · LOADING ${Math.round(camDepth.progress * 100)}%`
+                    : camDepth.state === "ready"
+                      ? `CAMERA AI · ${camDepth.ms ? Math.round(camDepth.ms) + " MS" : "READY"}`
+                      : camDepth.state === "fail"
+                        ? "NOT ON THIS PHONE (NO WEBGPU)"
+                        : "CAMERA AI · OFF"}
+              </label>
               <div className="seg">
                 {([[true, "ON"], [false, "OFF"]] as const).map(([v, l]) => (
                   <button
@@ -1365,6 +1383,8 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
                     className={occlusion.on === v ? "on" : ""}
                     onClick={() => {
                       occlusion.set(v);
+                      if (v && !xr.current) camDepth.start();
+                      if (!v) camDepth.stop();
                       sound.click();
                       setPaused(false);
                       setTimeout(() => setPaused(true));

@@ -34,13 +34,19 @@ The camera, GPS and compass only work over **HTTPS**, so deploy it before playin
      no walking, or taps **+ WALK A NEW MAP**. Maps can be renamed, walked again (the new walk replaces the old one) or
      deleted with ✕. A saved map only lines up if everyone calibrates on the same spot, aiming at the same landmark, as
      when it was walked. Clients see the map name and start spot in the lobby and on the calibration screen.
-   - **Hiding behind walls (occlusion)**: monsters disappear behind real things. In **AR tracking** on phones with the ARCore
-     Depth API, the game reads ARCore's distance to every real surface (WebXR depth sensing) and cuts out any part of a monster,
-     coin, booth or teammate that is farther away than the wall, pillar or slide in front of it, so things can peek out from behind
-     cover. Without depth (step tracking, iPhones, phones without the Depth API), the walked map is used instead: if the
-     straight line to a monster crosses at least 1 m of ground nobody walked (more than 1.8 m from any walked spot), it fades out.
-     That only works as well as the map, so walk the whole floor. Monsters within 3 m, or grabbing you, are never hidden. Toggle in the
-     pause menu: **HIDE MONSTERS BEHIND WALLS**. Code: `lib/occlusion.ts`.
+   - **Hiding behind walls (occlusion)**: driven only by what the camera sees, never by step tracking (which drifts).
+     - **Normal camera (HIGH graphics, phones with WebGPU)**: a depth model (Depth Anything V2 Small, about 19 MB,
+       downloaded once and cached) runs on the camera picture in a background worker about 5–8 times a second. It only knows
+       nearer and farther, so the game converts it to metres with the floor: from the phone's height and tilt (gyro) it knows how
+       far the floor is at each pixel near the bottom of the picture, fits the model to that, and gets a distance for every wall,
+       pillar or slide. The 3D layer writes that depth into its depth buffer first, so any part of a monster, coin or booth behind
+       a real thing is cut off pixel by pixel. Between depth pictures the map is re-aimed with the gyro, so turning doesn't
+       smear it. If the floor isn't visible enough to work out the scale, nothing is hidden (it never hides wrongly on purpose).
+       Weak spots: glass, mirrors, thin poles and nets, and soft edges.
+     - **AR tracking mode**: uses ARCore's measured depth instead (phones with the ARCore Depth API).
+     - On by default with HIGH graphics, off with LOW (the model needs a fast phone). Toggle and status in the pause menu:
+       **HIDE MONSTERS BEHIND WALLS**. Code: `lib/camdepth.ts`, `workers/depth.worker.ts` (bundled to
+       `public/depth-worker.js` by `npm run worker`, run automatically before `dev` and `build`), the depth pass in `lib/world3d.ts`.
    - **LAYOUT → OPEN AREA**: an empty field. Things are scattered in a circle of the chosen radius.
 
     One person taps **HOST A GAME** and reads out the 4-letter code. Everyone else taps **JOIN A GAME**.

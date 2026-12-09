@@ -40,3 +40,4 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 afterhours-source.zip
+/public/depth-worker.js

@@ -4,11 +4,11 @@
 //
 // Performance: one renderer, shared geometry/materials, instanced coins, one shadow-casting
 // light only on HIGH graphics, pixel ratio capped (1 on LOW), and nothing drawn that is out of range.
-import { mapBlocked, mapVisibility, occlusion } from "./occlusion";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { GRAB_TIME, LIGHT_CONE, POP_TIME, scaleOf } from "./config";
 import type { CamBasis } from "./camera";
+import { poseOf, type DepthFrame } from "./camdepth";
 import type { GameState } from "./types";
 import { Pooper, pooperKit } from "./pooper";
 import { perf, RES_K } from "./perf";
@@ -25,7 +25,41 @@ export interface Frame3D {
   jump: { at: number; tint: string } | null;
   /** Smoothed positions of moving things (from the 2D layer's glide). */
   shown: (id: string) => { x: number; y: number; z?: number } | undefined;
+  /** Real-world depth from the camera picture (lib/camdepth.ts): hides anything behind real things. */
+  depth?: DepthFrame | null;
 }
+
+// Writes the real world's depth (from the camera depth model) into the depth buffer before anything is
+// drawn, without touching the colours. Models behind a real wall then fail the depth test pixel by pixel.
+// The depth picture is a few frames old, so each pixel is looked up through the camera pose it was taken
+// with: turning your phone doesn't smear the walls across the screen.
+const DEPTH_VS = `
+out vec2 vUv;
+void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+`;
+const DEPTH_FS = `
+precision highp float;
+in vec2 vUv;
+out highp vec4 depthOut; // never shown: this pass writes depth only (colorWrite is off)
+uniform sampler2D tex;
+uniform vec3 r, u, f, cr, cu, cf;
+uniform vec2 tanNow, tanThen;
+uniform float p22, p32;
+void main() {
+  vec3 dir = f + (vUv.x * 2.0 - 1.0) * tanNow.x * r + (vUv.y * 2.0 - 1.0) * tanNow.y * u;
+  float dc = dot(dir, cf);
+  if (dc <= 0.05) discard;
+  vec2 q = vec2(dot(dir, cr), dot(dir, cu)) / dc / tanThen * 0.5 + 0.5;
+  if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) discard;
+  float zc = texture(tex, vec2(q.x, 1.0 - q.y)).r;
+  if (zc <= 0.0) discard;
+  float z = zc / dc;
+  z += 0.3 + z * 0.08; // the model's depth is soft: give things standing on the floor some room
+  float ndc = (p22 * -z + p32) / z;
+  gl_FragDepth = clamp(ndc * 0.5 + 0.5, 0.0, 1.0);
+  depthOut = vec4(0.0);
+}
+`;
 
 // ------------------------------------------------------------------ painted textures
 
@@ -217,6 +251,23 @@ export class World3D {
   private coins: THREE.InstancedMesh;
   private coinShadows: THREE.InstancedMesh;
   private poopers = new Map<string, { p: Pooper; seen: number; px: number; py: number }>();
+  private depthTex: THREE.DataTexture | null = null;
+  private depthAt = -1;
+  private depthMat = new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    vertexShader: DEPTH_VS,
+    fragmentShader: DEPTH_FS,
+    uniforms: {
+      tex: { value: null }, r: { value: new THREE.Vector3() }, u: { value: new THREE.Vector3() }, f: { value: new THREE.Vector3() },
+      cr: { value: new THREE.Vector3() }, cu: { value: new THREE.Vector3() }, cf: { value: new THREE.Vector3() },
+      tanNow: { value: new THREE.Vector2() }, tanThen: { value: new THREE.Vector2() }, p22: { value: 0 }, p32: { value: 0 },
+    },
+    colorWrite: false,
+    depthWrite: true,
+    depthTest: true,
+    depthFunc: THREE.AlwaysDepth,
+  });
+  private depthQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.depthMat);
   private jumpP: Pooper | null = null;
   private blurMat: THREE.MeshBasicMaterial;
   private blurScene = new THREE.Scene();
@@ -291,6 +342,10 @@ export class World3D {
     this.ground.receiveShadow = true;
     this.ground.visible = !low;
     this.scene.add(this.ground);
+    this.depthQuad.frustumCulled = false;
+    this.depthQuad.renderOrder = -100; // before every model
+    this.depthQuad.visible = false;
+    this.scene.add(this.depthQuad);
 
     this.blobMat = new THREE.MeshBasicMaterial({ map: blobTex(), transparent: true, depthWrite: false, opacity: 0.8 });
 
@@ -694,10 +749,7 @@ export class World3D {
         e.px = x;
         e.py = z;
         const root = e.p.root;
-        // hidden behind something solid on the walked map (a wall, a structure): see lib/occlusion.ts
-        const close = d < 3 || mo.grab > 0;
-        const vis = close || !occlusion.on ? 1 : mapVisibility(mo.id, mapBlocked(s.crumbs, me, at), dt);
-        root.visible = vis > 0.5;
+        root.visible = true;
         root.position.set(x, at.z ?? 0, z);
         const toCam = Math.atan2(-x, -z);
         const hunting = mo.state === "hunt";
@@ -793,7 +845,45 @@ export class World3D {
       this.r.clearDepth();
       this.r.clearStencil();
     }
+    this.updateDepth(F);
     this.r.render(this.scene, this.cam);
+  }
+
+  private updateDepth(F: Frame3D) {
+    const d = F.depth;
+    // nothing fresh, or the jumpscare (it's right in your face: never cut it)
+    const use = !!d && performance.now() - d.at < 1500 && !(F.jump && F.t - F.jump.at < 2);
+    this.depthQuad.visible = use;
+    if (!use || !d) return;
+    if (d.at !== this.depthAt) {
+      this.depthAt = d.at;
+      const tx = this.depthTex;
+      if (tx && tx.image.width === d.w && tx.image.height === d.h) {
+        (tx.image.data as Float32Array).set(d.z);
+        tx.needsUpdate = true;
+      } else {
+        tx?.dispose();
+        const t = new THREE.DataTexture(new Float32Array(d.z), d.w, d.h, THREE.RedFormat, THREE.FloatType);
+        t.minFilter = t.magFilter = THREE.NearestFilter; // float textures can't always be filtered on phones
+        t.needsUpdate = true;
+        this.depthTex = t;
+        this.depthMat.uniforms.tex.value = t;
+      }
+      const U = this.depthMat.uniforms;
+      U.cr.value.set(...d.cam.r);
+      U.cu.value.set(...d.cam.u);
+      U.cf.value.set(...d.cam.f);
+      U.tanThen.value.set(d.cam.tanX, d.cam.tanY);
+    }
+    const now = poseOf(F.basis);
+    const U = this.depthMat.uniforms;
+    U.r.value.set(...now.r);
+    U.u.value.set(...now.u);
+    U.f.value.set(...now.f);
+    U.tanNow.value.set(now.tanX, now.tanY);
+    const e = this.cam.projectionMatrix.elements;
+    U.p22.value = e[10];
+    U.p32.value = e[14];
   }
 
   /** Draw calls / triangles last frame (debug). */

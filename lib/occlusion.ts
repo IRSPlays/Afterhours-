@@ -1,28 +1,28 @@
-// Hiding monsters behind real things. Two ways, best first:
+// Hiding monsters behind real things, driven only by what the camera sees (never by step tracking,
+// which drifts):
 //
-// 1. DEPTH (AR mode on phones with the ARCore Depth API): ARCore gives the distance to the real
-//    surface behind every pixel. Any part of a monster that is farther away than that surface is
-//    behind it, so that part is cut out. Real walls, pillars, slides, people: it all works, and
-//    the monster can be half hidden (peeking out from a doorway).
+// 1. CAMERA AI DEPTH (normal camera, HIGH graphics, phones with WebGPU): a depth model guesses the
+//    distance of every pixel of the camera picture; the 3D layer cuts off anything behind it.
+//    See lib/camdepth.ts and the depth pass in lib/world3d.ts.
 //
-// 2. THE WALKED MAP (step tracking, or no depth): you walked everywhere you can go, so a big patch
-//    nobody walked is probably something solid (a wall, a play structure, a counter). If the straight
-//    line from you to a monster crosses such a patch, the monster fades out. Whole-monster only, and
-//    only as good as the map: walk the whole floor and it's right most of the time.
-import type { Crumb } from "./types";
+// 2. ARCORE DEPTH (AR tracking mode only, phones with the ARCore Depth API): ARCore measures the
+//    distance to the real surface behind every pixel; the 2D layer cuts out the hidden parts.
+import { perf } from "./perf";
 import type { DepthGrid } from "./xr";
 
 // ---------------------------------------------------------------- settings
 
-let enabled = true;
+// default: on with HIGH graphics, off with LOW (the depth model needs a fast phone)
+let enabled: boolean | null = null;
 try {
-  enabled = localStorage.getItem("ah-occ") !== "off";
+  const v = localStorage.getItem("ah-occ");
+  enabled = v === "on" ? true : v === "off" ? false : null;
 } catch {
   /* storage blocked */
 }
 export const occlusion = {
   get on() {
-    return enabled;
+    return enabled ?? !perf.low;
   },
   set(on: boolean) {
     enabled = on;
@@ -33,82 +33,6 @@ export const occlusion = {
     }
   },
 };
-
-// ---------------------------------------------------------------- 2. walked map line of sight
-
-/** Farther than this from every walked spot = "nobody could walk here" (crumbs are ~0.9–1.4 m apart). */
-const GAP = 1.8;
-/** The line must cross at least this much un-walked ground to count as blocked (ignores thin gaps). */
-const MIN_RUN = 1.0;
-const STEP = 0.35;
-const CELL = 2;
-
-interface CrumbIndex {
-  src: Crumb[];
-  n: number;
-  cells: Map<number, Crumb[]>;
-}
-let index: CrumbIndex | null = null;
-
-const key = (cx: number, cy: number) => (cx + 4096) * 8192 + (cy + 4096);
-
-function getIndex(crumbs: Crumb[]) {
-  if (index && index.src === crumbs && index.n === crumbs.length) return index;
-  const cells = new Map<number, Crumb[]>();
-  for (const c of crumbs) {
-    const k = key(Math.floor(c[0] / CELL), Math.floor(c[1] / CELL));
-    const a = cells.get(k);
-    if (a) a.push(c);
-    else cells.set(k, [c]);
-  }
-  index = { src: crumbs, n: crumbs.length, cells };
-  return index;
-}
-
-function nearWalked(ix: CrumbIndex, x: number, y: number) {
-  const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
-  const g2 = GAP * GAP;
-  for (let i = -1; i <= 1; i++)
-    for (let j = -1; j <= 1; j++) {
-      const a = ix.cells.get(key(cx + i, cy + j));
-      if (!a) continue;
-      for (const c of a) if ((c[0] - x) ** 2 + (c[1] - y) ** 2 < g2) return true;
-    }
-  return false;
-}
-
-/** Does the straight line from `a` to `b` cross solid (never walked) ground? */
-export function mapBlocked(crumbs: Crumb[], a: { x: number; y: number }, b: { x: number; y: number }) {
-  if (crumbs.length < 12) return false;
-  const ix = getIndex(crumbs);
-  const d = Math.hypot(b.x - a.x, b.y - a.y);
-  if (d < 3) return false; // right in front of you: never hide it
-  const n = Math.floor(d / STEP);
-  let run = 0;
-  // skip the first and last metre: you and the monster are both standing on walked ground
-  for (let i = 1; i < n; i++) {
-    const k = i / n;
-    if (k * d < 1 || (1 - k) * d < 1) continue;
-    const x = a.x + (b.x - a.x) * k, y = a.y + (b.y - a.y) * k;
-    if (nearWalked(ix, x, y)) run = 0;
-    else if ((run += STEP) >= MIN_RUN) return true;
-  }
-  return false;
-}
-
-const vis = new Map<string, number>();
-
-/**
- * How visible a thing is (0..1), eased over time so it fades in and out instead of popping,
- * and so a single wrong sample doesn't make it flicker.
- */
-export function mapVisibility(id: string, blocked: boolean, dt: number) {
-  const cur = vis.get(id) ?? (blocked ? 0 : 1);
-  const want = blocked ? 0 : 1;
-  const next = cur + (want - cur) * Math.min(1, dt * (blocked ? 3 : 5));
-  vis.set(id, next);
-  return next;
-}
 
 // ---------------------------------------------------------------- 1. real depth (AR)
 

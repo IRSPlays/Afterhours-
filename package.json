@@ -3,7 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "worker": "node scripts/build-worker.mjs",
+    "predev": "node scripts/build-worker.mjs",
     "dev": "next dev",
+    "prebuild": "node scripts/build-worker.mjs",
     "build": "next build",
     "start": "next start"
   },
@@ -15,11 +18,13 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@huggingface/transformers": "^4.3.2",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/three": "^0.187.0",
     "@types/webxr": "^0.5.24",
+    "esbuild": "^0.28.2",
     "peer": "^1.0.2",
     "typescript": "^5"
   }
