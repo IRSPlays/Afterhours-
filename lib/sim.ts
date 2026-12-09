@@ -1,0 +1,374 @@
+// Host-authoritative simulation. Only the host runs step(); everyone else renders snapshots.
+import {
+  ACTION_R, BATTERY_MAX, BATTERY_PICK, BOOTH_COST, CATCH_R, ESCAPE_TIME, EXIT_R, GRAB_TIME, LIGHT_CONE, LIGHT_R,
+  LIVES, PACES, PICK_R, PLAYER_COLORS, POP_RESPAWN, POP_TIME, REVIVE_COST, REVIVE_R, ROOM_MAX, ROOM_R, type Settings,
+} from "./config";
+import { angleDiff, bearing, dist, moveToward, type Vec } from "./geo";
+import type { ActionKind, EventKind, GameEvent, GameState, LobbyPlayer, Monster, Player } from "./types";
+import { edgeSpot, generateWorld, makeMonsters } from "./world";
+
+const rnd = (a: number, b: number) => a + Math.random() * (b - a);
+
+export function newPlayer(lp: LobbyPlayer): Player {
+  return {
+    id: lp.id, name: lp.name, color: lp.color, x: 0, y: 0, heading: 0, flash: false,
+    battery: BATTERY_MAX, lives: LIVES, down: false, room: null, roomTime: 0, roomKicked: false,
+    invulnUntil: 0, poppers: 1, radarUntil: 0, score: 0, coinsFound: 0, pops: 0, combo: 0, lastCoinT: -99,
+    connected: true,
+  };
+}
+
+export function createGame(settings: Settings, lobby: LobbyPlayer[]): GameState {
+  const seed = Math.floor(Math.random() * 1e9);
+  const world = generateWorld(settings, seed);
+  const pace = PACES[settings.pace];
+  const players: Record<string, Player> = {};
+  lobby.forEach((lp, i) => (players[lp.id] = newPlayer({ ...lp, color: lp.color || PLAYER_COLORS[i % 4] })));
+  return {
+    seed, settings, t: 0, phase: "lights", phaseStart: 0, phaseEnd: rnd(...pace.firstLight),
+    blackouts: 0, coins: 0, tickets: 0, escape: 0, players,
+    monsters: makeMonsters(settings.monsters), ...world, exit: null, decoys: [], events: [], seq: 0,
+  };
+}
+
+function emit(s: GameState, kind: EventKind, e: Partial<GameEvent> = {}) {
+  s.seq += 1;
+  s.events.push({ seq: s.seq, t: s.t, kind, ...e });
+  if (s.events.length > 40) s.events.splice(0, s.events.length - 40);
+}
+
+const alivePlayers = (s: GameState) => Object.values(s.players).filter((p) => !p.down);
+
+function isSafe(s: GameState, p: Player) {
+  return p.room !== null && !p.roomKicked;
+}
+
+// ---------------------------------------------------------------- phases
+
+function startBlackout(s: GameState) {
+  const pace = PACES[s.settings.pace];
+  s.phase = "dark";
+  s.phaseStart = s.t;
+  s.phaseEnd = s.t + rnd(...pace.dark);
+  s.blackouts += 1;
+  const R = s.settings.radius;
+  const avoid: Vec[] = Object.values(s.players);
+  for (const m of s.monsters) {
+    const p = edgeSpot(R, avoid);
+    Object.assign(m, { ...p, state: "roam", target: null, lit: 0, grab: 0, wx: p.x * 0.3, wy: p.y * 0.3 });
+    avoid.push(p);
+  }
+  for (const p of Object.values(s.players)) {
+    p.roomTime = 0;
+    p.roomKicked = false;
+  }
+  // Golden tickets only exist in the dark. Up to two per blackout.
+  const remaining = s.settings.tickets - s.tickets;
+  const spawn = Math.min(2, remaining);
+  const taken: Vec[] = [...Object.values(s.players)];
+  for (let i = 0; i < spawn; i++) {
+    const p = edgeSpot(R * 0.92, taken, 0.35);
+    taken.push(p);
+    s.items.push({ id: `t${s.blackouts}_${i}`, kind: "ticket", ...p });
+  }
+  emit(s, "blackout", { n: s.blackouts, text: spawn ? `${spawn} golden ticket${spawn > 1 ? "s" : ""} appeared` : undefined });
+}
+
+function startLights(s: GameState) {
+  const pace = PACES[s.settings.pace];
+  s.phase = "lights";
+  s.phaseStart = s.t;
+  s.phaseEnd = s.t + rnd(...pace.light);
+  for (const m of s.monsters) Object.assign(m, { state: "away", target: null, lit: 0, grab: 0 });
+  // Tickets fade away when the lights return.
+  s.items = s.items.filter((i) => i.kind !== "ticket");
+  s.decoys = [];
+  // A small reward for surviving: a couple of fresh batteries and coins.
+  const R = s.settings.radius;
+  for (let i = 0; i < 2; i++) s.items.push({ id: `rb${s.blackouts}_${i}`, kind: "battery", ...edgeSpot(R * 0.9, Object.values(s.players), 0.3) });
+  for (let i = 0; i < 4; i++) s.items.push({ id: `rc${s.blackouts}_${i}`, kind: "coin", ...edgeSpot(R * 0.95, Object.values(s.players), 0.2) });
+  emit(s, "lightson", { n: s.blackouts });
+}
+
+// ---------------------------------------------------------------- step
+
+export function step(s: GameState, dt: number) {
+  if (s.phase === "won" || s.phase === "lost") return;
+  s.t += dt;
+  const pace = PACES[s.settings.pace];
+
+  if (s.phase === "lights" && s.t >= s.phaseEnd - pace.flicker) {
+    s.phase = "flicker";
+    emit(s, "flicker");
+  } else if (s.phase === "flicker" && s.t >= s.phaseEnd) {
+    startBlackout(s);
+  } else if (s.phase === "dark" && s.t >= s.phaseEnd) {
+    startLights(s);
+  }
+
+  const dark = s.phase === "dark";
+
+  // -------- players
+  for (const p of Object.values(s.players)) {
+    if (p.flash && p.battery > 0) p.battery = Math.max(0, p.battery - dt);
+    if (p.battery <= 0) p.flash = false;
+    if (p.down) continue;
+
+    // Rooms
+    const room = s.rooms.find((r) => r.unlocked && dist(p, r) < ROOM_R);
+    if (room) {
+      if (p.room !== room.id && dark && !p.roomKicked) emit(s, "safe", { pid: p.id, text: room.name });
+      p.room = room.id;
+      p.battery = Math.min(BATTERY_MAX, p.battery + dt * 0.6);
+      if (dark) {
+        p.roomTime += dt;
+        if (p.roomTime > ROOM_MAX && !p.roomKicked) {
+          p.roomKicked = true;
+          emit(s, "roomkick", { pid: p.id, text: room.name });
+        }
+      }
+    } else {
+      p.room = null;
+    }
+
+    // Pickups
+    for (let i = s.items.length - 1; i >= 0; i--) {
+      const it = s.items[i];
+      if (dist(p, it) > PICK_R) continue;
+      if (it.kind === "battery") {
+        if (p.battery > BATTERY_MAX - 10) continue; // leave it for later / the teammate
+        p.battery = Math.min(BATTERY_MAX, p.battery + BATTERY_PICK);
+        p.score += 25;
+        emit(s, "battery", { pid: p.id, x: it.x, y: it.y });
+      } else if (it.kind === "ticket") {
+        s.tickets += 1;
+        p.score += 300;
+        emit(s, "ticket", { pid: p.id, x: it.x, y: it.y, n: s.tickets });
+        if (s.tickets >= s.settings.tickets && !s.exit) {
+          const centre = alivePlayers(s);
+          s.exit = edgeSpot(s.settings.radius * 0.9, centre.length ? centre : [{ x: 0, y: 0 }], 0.6);
+          emit(s, "exitopen");
+        }
+      } else {
+        p.combo = s.t - p.lastCoinT < 12 ? Math.min(5, p.combo + 1) : 1;
+        p.lastCoinT = s.t;
+        const value = it.kind === "bigcoin" ? 5 : 1;
+        s.coins += value;
+        p.coinsFound += value;
+        p.score += 10 * value * p.combo;
+        emit(s, "coin", { pid: p.id, x: it.x, y: it.y, n: value, text: p.combo > 1 ? `x${p.combo}` : undefined });
+      }
+      s.items.splice(i, 1);
+    }
+  }
+
+  // -------- escape
+  if (s.exit) {
+    const alive = alivePlayers(s);
+    const all = alive.length > 0 && alive.every((p) => dist(p, s.exit!) < EXIT_R);
+    s.escape = all ? s.escape + dt : Math.max(0, s.escape - dt * 2);
+    if (s.escape >= ESCAPE_TIME) {
+      s.phase = "won";
+      emit(s, "won");
+      return;
+    }
+  }
+
+  // -------- monsters (only ever dangerous in the dark)
+  s.decoys = s.decoys.filter((d) => d.until > s.t);
+  if (dark) for (const m of s.monsters) stepMonster(s, m, dt);
+
+  if (Object.keys(s.players).length && alivePlayers(s).length === 0) {
+    s.phase = "lost";
+    emit(s, "lost");
+  }
+}
+
+function stepMonster(s: GameState, m: Monster, dt: number) {
+  const R = s.settings.radius;
+  const players = Object.values(s.players);
+  if (m.state === "away") return;
+  if (m.state === "popped") {
+    if (s.t >= m.respawnAt) {
+      const p = edgeSpot(R, players);
+      Object.assign(m, { ...p, state: "roam", lit: 0, grab: 0, target: null });
+    }
+    return;
+  }
+
+  // Flashlight check: is anyone shining their beam on this guest?
+  let litBy: Player | null = null;
+  for (const p of players) {
+    if (p.down || !p.flash || p.battery <= 0) continue;
+    const d = dist(p, m);
+    if (d < LIGHT_R && Math.abs(angleDiff(p.heading, bearing(p, m))) < LIGHT_CONE + 40 / Math.max(d, 1)) {
+      litBy = p;
+      break;
+    }
+  }
+  if (litBy) {
+    m.state = "lit";
+    m.lit += dt;
+    m.grab = 0;
+    if (m.lit >= POP_TIME) {
+      emit(s, "pop", { pid: litBy.id, x: m.x, y: m.y, text: m.name });
+      litBy.score += 150;
+      litBy.pops += 1;
+      Object.assign(m, { state: "popped", respawnAt: s.t + POP_RESPAWN, lit: 0, target: null });
+    }
+    return;
+  }
+  m.lit = Math.max(0, m.lit - dt * 0.7);
+
+  const speedUp = Math.min(0.45, (s.blackouts - 1) * 0.12);
+  const huntSpeed = 0.8 + speedUp;
+  const roamSpeed = 0.5;
+
+  // Party poppers lure every guest nearby.
+  const decoy = s.decoys.find((d) => dist(d, m) < 50);
+  let goal: Vec | null = null;
+  let speed = roamSpeed;
+  if (decoy) {
+    m.state = "lure";
+    m.target = null;
+    goal = decoy;
+    speed = huntSpeed;
+  } else {
+    // Who can it sense? Light draws them in.
+    let best: Player | null = null;
+    let bestD = Infinity;
+    for (const p of players) {
+      if (p.down || isSafe(s, p) || s.t < p.invulnUntil) continue;
+      const d = dist(p, m);
+      const sense = 16 + (p.flash ? 10 : 0) + s.blackouts * 2;
+      const keep = m.target === p.id ? sense * 1.5 : sense;
+      if (d < keep && d < bestD) {
+        best = p;
+        bestD = d;
+      }
+    }
+    if (best) {
+      m.state = "hunt";
+      m.target = best.id;
+      goal = best;
+      speed = huntSpeed;
+    } else {
+      m.state = "roam";
+      m.target = null;
+      if (dist(m, { x: m.wx, y: m.wy }) < 2) {
+        const a = Math.random() * Math.PI * 2;
+        const r = R * Math.sqrt(Math.random()) * 0.9;
+        m.wx = Math.sin(a) * r;
+        m.wy = Math.cos(a) * r;
+      }
+      goal = { x: m.wx, y: m.wy };
+    }
+  }
+
+  if (goal) {
+    const next = moveToward(m, goal, speed * dt);
+    m.facing = bearing(m, goal);
+    m.x = next.x;
+    m.y = next.y;
+  }
+  // Unlocked rooms are sanctuary: guests can't step inside.
+  for (const r of s.rooms) {
+    if (!r.unlocked) continue;
+    const d = dist(m, r);
+    const keepOut = ROOM_R + 1.5;
+    if (d < keepOut && d > 0.01) {
+      m.x = r.x + ((m.x - r.x) / d) * keepOut;
+      m.y = r.y + ((m.y - r.y) / d) * keepOut;
+    }
+  }
+
+  // Catching: the target has GRAB_TIME seconds to get away or light it up.
+  const target = m.target ? s.players[m.target] : null;
+  if (target && m.state === "hunt" && dist(m, target) < CATCH_R) {
+    m.grab += dt;
+    if (m.grab >= GRAB_TIME) {
+      target.lives -= 1;
+      target.flash = false;
+      if (target.lives <= 0) {
+        target.down = true;
+        emit(s, "down", { pid: target.id, text: m.name });
+      } else {
+        target.invulnUntil = s.t + 12;
+        emit(s, "caught", { pid: target.id, text: m.name, n: target.lives });
+      }
+      const p = edgeSpot(R, players);
+      Object.assign(m, { ...p, state: "roam", grab: 0, target: null });
+    }
+  } else {
+    m.grab = Math.max(0, m.grab - dt * 2);
+  }
+}
+
+// ---------------------------------------------------------------- input
+
+export function applyInput(s: GameState, pid: string, x: number, y: number, heading: number, flash: boolean) {
+  const p = s.players[pid];
+  if (!p) return;
+  p.x = x;
+  p.y = y;
+  p.heading = heading;
+  p.flash = flash && p.battery > 0 && !p.down;
+  p.connected = true;
+}
+
+/** What context action is available to this player right now? (shared by host and client UI) */
+export function availableAction(s: GameState, pid: string): { a: ActionKind; id?: string; label: string; cost: number } | null {
+  const p = s.players[pid];
+  if (!p || p.down) return null;
+  const downed = Object.values(s.players).find((o) => o.id !== pid && o.down && dist(o, p) < REVIVE_R);
+  if (downed) return { a: "revive", id: downed.id, label: `REVIVE ${downed.name}`, cost: REVIVE_COST };
+  const room = s.rooms.find((r) => !r.unlocked && dist(r, p) < ACTION_R);
+  if (room) return { a: "unlock", id: room.id, label: `UNLOCK ${room.name}`, cost: room.cost };
+  const booth = s.booths.find((b) => dist(b, p) < ACTION_R);
+  if (booth) return { a: "booth", id: booth.id, label: "PLAY PRIZE BOOTH", cost: BOOTH_COST };
+  return null;
+}
+
+const PRIZES = [
+  { w: 32, text: "BATTERY", give: (p: Player) => (p.battery = Math.min(BATTERY_MAX, p.battery + BATTERY_PICK)) },
+  { w: 30, text: "PARTY POPPER", give: (p: Player) => (p.poppers += 1) },
+  { w: 14, text: "EXTRA WRISTBAND", give: (p: Player) => (p.lives = Math.min(5, p.lives + 1)) },
+  { w: 24, text: "RADAR BOOST", give: (p: Player, s: GameState) => (p.radarUntil = s.t + 60) },
+];
+
+export function applyAction(s: GameState, pid: string, a: ActionKind, id?: string) {
+  const p = s.players[pid];
+  if (!p || p.down || s.phase === "won" || s.phase === "lost") return;
+  if (a === "popper") {
+    if (p.poppers <= 0) return emit(s, "deny", { pid, text: "NO POPPERS" });
+    p.poppers -= 1;
+    const rad = (p.heading * Math.PI) / 180;
+    const d = { x: p.x + Math.sin(rad) * 12, y: p.y + Math.cos(rad) * 12, until: s.t + 15 };
+    s.decoys.push(d);
+    emit(s, "popper", { pid, x: d.x, y: d.y });
+    return;
+  }
+  const act = availableAction(s, pid);
+  if (!act || act.a !== a || act.id !== id) return;
+  if (s.coins < act.cost) return emit(s, "deny", { pid, text: `NEED ${act.cost} COINS` });
+  s.coins -= act.cost;
+  if (a === "unlock") {
+    const r = s.rooms.find((r) => r.id === id)!;
+    r.unlocked = true;
+    emit(s, "unlock", { pid, text: r.name, x: r.x, y: r.y });
+  } else if (a === "revive") {
+    const o = s.players[id!];
+    o.down = false;
+    o.lives = 1;
+    o.invulnUntil = s.t + 12;
+    o.battery = Math.max(o.battery, 30);
+    p.score += 200;
+    emit(s, "revive", { pid: o.id, text: p.name });
+  } else if (a === "booth") {
+    const total = PRIZES.reduce((t, x) => t + x.w, 0);
+    let roll = Math.random() * total;
+    const prize = PRIZES.find((x) => (roll -= x.w) < 0) ?? PRIZES[0];
+    prize.give(p, s);
+    emit(s, "prize", { pid, text: prize.text });
+  }
+}

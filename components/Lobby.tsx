@@ -1,0 +1,248 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Sound } from "@/lib/audio";
+import { PACES, type PaceKey } from "@/lib/config";
+import type { Sensors } from "@/lib/sensors";
+import { Session } from "@/lib/session";
+
+export type LobbyMode = "host" | "join" | "solo";
+
+export async function enableSensors(sensors: Sensors, sound: Sound, video: HTMLVideoElement | null) {
+  sound.init();
+  sensors.startGps();
+  await sensors.startCompass();
+  if (video) await sensors.startCamera(video);
+}
+
+function Checks({ sensors, needGps }: { sensors: Sensors; needGps: boolean }) {
+  const cam = sensors.stream ? "ok" : sensors.cameraError ? "bad" : "wait";
+  const gps = sensors.gpsFix ? "ok" : sensors.gpsError ? "bad" : "wait";
+  const cmp = sensors.compass ? "ok" : "wait";
+  const sym = (s: string) => (s === "ok" ? "✓" : s === "bad" ? "✕" : "…");
+  return (
+    <div className="checks">
+      <div className={`check ${cam}`}>
+        <b>{sym(cam)}</b> CAMERA <em>{sensors.stream ? (sensors.torchSupported ? "+ REAL TORCH" : "SCREEN LIGHT") : sensors.cameraError ? "BLOCKED: BACKUP SCENE" : "WAITING"}</em>
+      </div>
+      {needGps && (
+        <div className={`check ${gps}`}>
+          <b>{sym(gps)}</b> GPS{" "}
+          <em>{sensors.gpsFix ? `±${Math.round(sensors.accuracy)}m${sensors.accuracy > 20 ? " (GO OUTSIDE)" : ""}` : sensors.gpsError ? "BLOCKED" : "SEARCHING"}</em>
+        </div>
+      )}
+      <div className={`check ${cmp}`}>
+        <b>{sym(cmp)}</b> COMPASS <em>{sensors.compass ? `${Math.round(sensors.rawHeading)}°` : "MOVE YOUR PHONE / DRAG TO LOOK"}</em>
+      </div>
+    </div>
+  );
+}
+
+function Seg<T extends string | number>({ value, options, onChange, disabled }: { value: T; options: [T, string][]; onChange: (v: T) => void; disabled?: boolean }) {
+  return (
+    <div className="seg">
+      {options.map(([v, l]) => (
+        <button key={String(v)} className={v === value ? "on" : ""} disabled={disabled} onClick={() => onChange(v)}>
+          {l}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export default function Lobby(props: { mode: LobbyMode; name: string; sensors: Sensors; sound: Sound; onBack: () => void; onStart: (s: Session) => void }) {
+  const { mode, name, sensors, sound } = props;
+  const [session, setSession] = useState<Session | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [code, setCode] = useState("");
+  const [enabled, setEnabled] = useState(false);
+  const [move, setMove] = useState<"gps" | "joystick">("gps");
+  const [, force] = useState(0);
+  const rerender = useCallback(() => force((n) => n + 1), []);
+  const video = useRef<HTMLVideoElement>(null);
+  const started = useRef(false);
+  const onStart = props.onStart;
+
+  const watch = useCallback(
+    (s: Session) => {
+      s.onChange = () => {
+        if (s.role === "client" && s.state && !started.current) {
+          started.current = true;
+          onStart(s);
+        }
+        rerender();
+      };
+      setSession(s);
+    },
+    [onStart, rerender],
+  );
+
+  const createHost = useCallback(async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      watch(await Session.host(name));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(false);
+  }, [name, watch]);
+
+  useEffect(() => {
+    if (mode === "host") createHost();
+    if (mode === "solo") watch(Session.solo(name));
+    const iv = setInterval(rerender, 500);
+    return () => clearInterval(iv);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const join = async () => {
+    if (code.trim().length < 4) return;
+    setError(null);
+    setBusy(true);
+    try {
+      watch(await Session.join(code, name));
+      sound.click();
+    } catch (e) {
+      setError((e as Error).message);
+      sound.deny();
+    }
+    setBusy(false);
+  };
+
+  const enable = async () => {
+    sound.click();
+    await enableSensors(sensors, sound, video.current);
+    setEnabled(true);
+  };
+
+  const start = () => {
+    if (!session) return;
+    sound.click();
+    const origin = move === "gps" ? { lat: sensors.lat, lon: sensors.lon } : null;
+    started.current = true;
+    session.start(origin);
+    props.onStart(session);
+  };
+
+  const back = () => {
+    if (session && !started.current) session.destroy();
+    props.onBack();
+  };
+
+  const isHostish = mode === "host" || mode === "solo";
+  const gpsReady = move === "joystick" || sensors.gpsFix;
+  const s = session?.settings;
+  const lobby = session?.lobby ?? [];
+
+  return (
+    <>
+      <div className="wallpaper" />
+      <main className="screen" style={{ gap: 14 }}>
+        <button className="back" onClick={back}>
+          ← LEAVE
+        </button>
+        <video ref={video} playsInline muted style={{ display: "none" }} />
+
+        {mode === "join" && !session && (
+          <div className="panel">
+            <h3>JOIN A GAME</h3>
+            <h2>ENTER THE CODE ON THE HOST&apos;S PHONE</h2>
+            <div className="field">
+              <input
+                value={code}
+                maxLength={4}
+                placeholder="ABCD"
+                autoCapitalize="characters"
+                style={{ textAlign: "center", fontSize: 54, letterSpacing: "0.3em" }}
+                onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
+                onKeyDown={(e) => e.key === "Enter" && join()}
+              />
+            </div>
+            {error && <div className="err">{error}</div>}
+            <button className="btn primary" disabled={busy || code.length < 4} onClick={join}>
+              {busy ? "CONNECTING…" : "JOIN"} <small>→</small>
+            </button>
+          </div>
+        )}
+
+        {mode === "host" && !session && (
+          <div className="panel">
+            <h3>OPENING THE PARK</h3>
+            <h2>{busy ? "Creating a room…" : "Couldn't open a room"}</h2>
+            {error && <div className="err">{error}</div>}
+            {!busy && (
+              <button className="btn primary" onClick={createHost}>
+                TRY AGAIN <small>↻</small>
+              </button>
+            )}
+          </div>
+        )}
+
+        {session && mode !== "solo" && (
+          <div className="panel">
+            <h3>{session.role === "host" ? "ROOM CODE · TELL YOUR TEAM" : "CONNECTED TO ROOM"}</h3>
+            <div className="code-big">{session.code}</div>
+            {!session.connected && <div className="err">Lost connection to the host.</div>}
+            <div className="roster">
+              {lobby.map((p) => (
+                <div className="roster-row" key={p.id} style={{ color: p.color }}>
+                  <i />
+                  <span style={{ marginLeft: 0, fontFamily: "var(--display)", fontSize: 24, color: "var(--ink)" }}>{p.name}</span>
+                  <span>{p.id === session.myId ? "YOU" : lobby[0]?.id === p.id ? "HOST" : "READY"}</span>
+                </div>
+              ))}
+            </div>
+            {session.role === "client" && <p className="tiny">Waiting for the host to start the game…</p>}
+          </div>
+        )}
+
+        {session && (
+          <div className="panel">
+            <h3>STEP 1 · SENSORS</h3>
+            <p>Allow the camera, location and motion. Hold your phone upright like you&apos;re filming.</p>
+            {!enabled ? (
+              <button className="btn primary" onClick={enable}>
+                START RECORDING <small>ALLOW</small>
+              </button>
+            ) : (
+              <Checks sensors={sensors} needGps={move === "gps"} />
+            )}
+          </div>
+        )}
+
+        {session && isHostish && s && (
+          <div className="panel">
+            <h3>STEP 2 · THE PARK</h3>
+            <div className="field">
+              <label>MOVEMENT</label>
+              <Seg value={move} options={[["gps", "WALK (GPS)"], ["joystick", "JOYSTICK (TEST)"]]} onChange={setMove} />
+            </div>
+            <div className="field">
+              <label>PLAY AREA RADIUS · CENTRED ON YOU NOW</label>
+              <Seg value={s.radius} options={[[25, "25m"], [40, "40m"], [60, "60m"], [90, "90m"]]} onChange={(v) => session.setSettings({ radius: v })} />
+            </div>
+            <div className="field">
+              <label>GUESTS</label>
+              <Seg value={s.monsters} options={[[1, "1"], [2, "2"], [3, "3"], [4, "4"]]} onChange={(v) => session.setSettings({ monsters: v })} />
+            </div>
+            <div className="field">
+              <label>GOLDEN TICKETS TO ESCAPE</label>
+              <Seg value={s.tickets} options={[[2, "2 · SHORT"], [3, "3"], [5, "5 · LONG"]]} onChange={(v) => session.setSettings({ tickets: v })} />
+            </div>
+            <div className="field">
+              <label>LIGHTS STAY ON FOR</label>
+              <Seg value={s.pace} options={(Object.keys(PACES) as PaceKey[]).map((k) => [k, PACES[k].label.split(" (")[0].toUpperCase()])} onChange={(v) => session.setSettings({ pace: v })} />
+              <p className="tiny">{PACES[s.pace].label} · then a blackout</p>
+            </div>
+            <button className="btn primary" disabled={!enabled || !gpsReady} onClick={start}>
+              {!enabled ? "ENABLE SENSORS FIRST" : !gpsReady ? "WAITING FOR GPS…" : "OPEN THE PARK"} <small>{lobby.length} PLAYER{lobby.length > 1 ? "S" : ""}</small>
+            </button>
+            {move === "gps" && <p className="tiny">Stand in the middle of the area you want to play in, then start.</p>}
+          </div>
+        )}
+      </main>
+    </>
+  );
+}

@@ -1,0 +1,137 @@
+import { GUEST_NAMES, GUEST_TINTS, type Settings } from "./config";
+import { dist, type Vec } from "./geo";
+import { mulberry32, range, type Rng } from "./rng";
+import type { Booth, Item, Monster, Room } from "./types";
+
+const ROOM_NAMES = ["STAFF ROOM", "FIRST AID", "LOST & FOUND", "COSTUME CLOSET"];
+
+/** A random point inside the play disc, at least `minGap` from every point in `taken`. */
+function freeSpot(rng: Rng, R: number, taken: Vec[], minGap: number, rMin = 0, rMax = 0.95): Vec {
+  let best: Vec = { x: 0, y: R * 0.5 };
+  let bestGap = -1;
+  for (let i = 0; i < 40; i++) {
+    const a = rng() * Math.PI * 2;
+    const r = R * Math.sqrt(range(rng, (rMin * rMin), rMax * rMax));
+    const p = { x: Math.sin(a) * r, y: Math.cos(a) * r };
+    const gap = taken.reduce((m, q) => Math.min(m, dist(p, q)), Infinity);
+    if (gap >= minGap) return p;
+    if (gap > bestGap) {
+      bestGap = gap;
+      best = p;
+    }
+  }
+  return best;
+}
+
+export interface World {
+  items: Item[];
+  rooms: Room[];
+  booths: Booth[];
+}
+
+export function generateWorld(settings: Settings, seed: number): World {
+  const rng = mulberry32(seed);
+  const R = settings.radius;
+  const taken: Vec[] = [{ x: 0, y: 0 }];
+  const items: Item[] = [];
+  let n = 0;
+  const id = (p: string) => `${p}${n++}`;
+
+  // Hiding rooms, spread around the ring.
+  const roomCount = R >= 35 ? 3 : 2;
+  const rooms: Room[] = [];
+  const base = rng() * 360;
+  for (let i = 0; i < roomCount; i++) {
+    const a = ((base + (i * 360) / roomCount + range(rng, -25, 25)) * Math.PI) / 180;
+    const r = R * range(rng, 0.45, 0.8);
+    const p = { x: Math.sin(a) * r, y: Math.cos(a) * r };
+    taken.push(p);
+    rooms.push({ id: id("r"), name: ROOM_NAMES[i % ROOM_NAMES.length], ...p, cost: i === 0 ? 4 : 6, unlocked: false });
+  }
+
+  const booths: Booth[] = [];
+  for (let i = 0; i < 2; i++) {
+    const p = freeSpot(rng, R, taken, 14, 0.25, 0.85);
+    taken.push(p);
+    booths.push({ id: id("b"), ...p });
+  }
+
+  // A starter trail right in front of the start so players learn instantly.
+  const trail = (start: Vec, dir: number, count: number) => {
+    for (let k = 0; k < count; k++) {
+      const p = { x: start.x + Math.sin(dir) * k * 3.5, y: start.y + Math.cos(dir) * k * 3.5 };
+      if (Math.hypot(p.x, p.y) > R * 0.97) break;
+      items.push({ id: id("c"), kind: "coin", ...p });
+    }
+  };
+  trail({ x: 0, y: 6 }, rng() * 0.6 - 0.3, 4);
+
+  // Coin trails: little breadcrumb lines that often lead to something good.
+  const trails = Math.max(4, Math.round(R / 7));
+  for (let i = 0; i < trails; i++) {
+    const start = freeSpot(rng, R, taken, 8, 0.2, 0.9);
+    const dir = rng() * Math.PI * 2;
+    const len = 3 + Math.floor(rng() * 4);
+    trail(start, dir, len);
+    const end = { x: start.x + Math.sin(dir) * len * 3.5, y: start.y + Math.cos(dir) * len * 3.5 };
+    taken.push(start, end);
+    if (rng() < 0.5 && Math.hypot(end.x, end.y) < R * 0.95) {
+      items.push({ id: id("p"), kind: rng() < 0.6 ? "battery" : "bigcoin", ...end });
+    }
+  }
+
+  const loose = Math.round(R / 6);
+  for (let i = 0; i < loose; i++) {
+    const p = freeSpot(rng, R, taken, 6, 0.15, 0.95);
+    taken.push(p);
+    items.push({ id: id("c"), kind: "coin", ...p });
+  }
+  const batteries = Math.max(3, Math.round(R / 10));
+  for (let i = 0; i < batteries; i++) {
+    const p = freeSpot(rng, R, taken, 10, 0.3, 0.95);
+    taken.push(p);
+    items.push({ id: id("p"), kind: "battery", ...p });
+  }
+  for (let i = 0; i < 3; i++) {
+    const p = freeSpot(rng, R, taken, 10, 0.5, 0.95);
+    taken.push(p);
+    items.push({ id: id("p"), kind: "bigcoin", ...p });
+  }
+
+  return { items, rooms, booths };
+}
+
+/** A point on the park's edge, as far from every player as we can find. */
+export function edgeSpot(R: number, avoid: Vec[], minR = 0.75): Vec {
+  let best: Vec = { x: 0, y: R };
+  let bestGap = -1;
+  for (let i = 0; i < 24; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = R * (minR + Math.random() * (1 - minR));
+    const p = { x: Math.sin(a) * r, y: Math.cos(a) * r };
+    const gap = avoid.reduce((m, q) => Math.min(m, dist(p, q)), Infinity);
+    if (gap > bestGap) {
+      bestGap = gap;
+      best = p;
+    }
+  }
+  return best;
+}
+
+export function makeMonsters(count: number): Monster[] {
+  return Array.from({ length: count }, (_, i) => ({
+    id: `m${i}`,
+    name: GUEST_NAMES[i % GUEST_NAMES.length],
+    tint: GUEST_TINTS[i % GUEST_TINTS.length],
+    x: 0,
+    y: 0,
+    facing: 0,
+    state: "away" as const,
+    target: null,
+    lit: 0,
+    grab: 0,
+    wx: 0,
+    wy: 0,
+    respawnAt: 0,
+  }));
+}
