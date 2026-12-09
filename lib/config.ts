@@ -40,14 +40,17 @@ export type MoveMode = "ar" | "steps" | "gps" | "joystick";
 /** Everything distance-based shrinks for small play areas (a playground vs. a park). 40 m+ = full size. */
 export const scaleOf = (radius: number) => Math.max(0.3, Math.min(1, radius / 40));
 
+export type Layout = "map" | "circle";
+
 export interface Settings {
+  layout: Layout;
   radius: number;
   monsters: number;
   tickets: number;
   pace: PaceKey;
 }
 
-export const DEFAULT_SETTINGS: Settings = { radius: 15, monsters: 2, tickets: 3, pace: "normal" };
+export const DEFAULT_SETTINGS: Settings = { layout: "map", radius: 15, monsters: 2, tickets: 3, pace: "normal" };
 
 export const PLAYER_COLORS = ["#7fd8ff", "#ffb347", "#c39bff", "#7dffa8"];
 export const GUEST_TINTS = ["#ff4fa3", "#3fd0ff", "#ffd23f", "#9b6bff", "#ff7a3f"];

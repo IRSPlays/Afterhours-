@@ -36,7 +36,7 @@ export class Session {
   client?: ClientNet;
 
   // local player input, written by the game view every frame
-  pos = { x: 0, y: 0 };
+  pos = { x: 0, y: 0, z: 0 };
   heading = 0;
   flash = false;
 
@@ -129,7 +129,7 @@ export class Session {
       return;
     }
     if (!this.state || !pid) return;
-    if (m.type === "in") applyInput(this.state, pid, m.x, m.y, m.heading, m.flash);
+    if (m.type === "in") applyInput(this.state, pid, m.x, m.y, m.heading, m.flash, m.z ?? 0);
     else if (m.type === "act") applyAction(this.state, pid, m.a, m.id);
   }
 
@@ -147,7 +147,7 @@ export class Session {
   private hostTick() {
     const s = this.state;
     if (!s) return;
-    applyInput(s, this.myId, this.pos.x, this.pos.y, this.heading, this.flash);
+    applyInput(s, this.myId, this.pos.x, this.pos.y, this.heading, this.flash, this.pos.z);
     step(s, 0.1);
     this.drainEvents();
     this.tick++;
@@ -179,7 +179,7 @@ export class Session {
   }
 
   private sendInput() {
-    this.client?.send({ type: "in", x: this.pos.x, y: this.pos.y, heading: this.heading, flash: this.flash });
+    this.client?.send({ type: "in", x: this.pos.x, y: this.pos.y, z: this.pos.z, heading: this.heading, flash: this.flash });
   }
 
   private drainEvents() {

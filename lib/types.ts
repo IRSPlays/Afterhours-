@@ -8,7 +8,11 @@ export interface Item {
   kind: ItemKind;
   x: number;
   y: number;
+  z?: number; // floor height (m) relative to the calibration spot, from AR
 }
+
+/** A walked spot recorded while mapping: [x, y, floor height]. Everything spawns on these. */
+export type Crumb = [number, number, number];
 
 export interface Room {
   id: string;
@@ -17,12 +21,14 @@ export interface Room {
   y: number;
   cost: number;
   unlocked: boolean;
+  z?: number;
 }
 
 export interface Booth {
   id: string;
   x: number;
   y: number;
+  z?: number;
 }
 
 export type MonsterState = "away" | "roam" | "hunt" | "lit" | "lure" | "popped";
@@ -41,6 +47,7 @@ export interface Monster {
   wx: number; // roam waypoint
   wy: number;
   respawnAt: number;
+  z?: number;
 }
 
 export interface Player {
@@ -49,6 +56,7 @@ export interface Player {
   color: string;
   x: number;
   y: number;
+  z?: number;
   heading: number;
   flash: boolean;
   battery: number;
@@ -68,7 +76,7 @@ export interface Player {
   connected: boolean;
 }
 
-export type Phase = "lights" | "flicker" | "dark" | "won" | "lost";
+export type Phase = "mapping" | "lights" | "flicker" | "dark" | "won" | "lost";
 
 export type EventKind =
   | "coin"
@@ -91,7 +99,8 @@ export type EventKind =
   | "won"
   | "lost"
   | "join"
-  | "leave";
+  | "leave"
+  | "mapdone";
 
 export interface GameEvent {
   seq: number;
@@ -126,7 +135,8 @@ export interface GameState {
   items: Item[];
   rooms: Room[];
   booths: Booth[];
-  exit: { x: number; y: number } | null;
+  exit: { x: number; y: number; z?: number } | null;
+  crumbs: Crumb[];
   decoys: Decoy[];
   events: GameEvent[];
   seq: number;
@@ -141,7 +151,7 @@ export interface LobbyPlayer {
 // ---- network messages ----
 export type ClientMsg =
   | { type: "hello"; id: string; name: string }
-  | { type: "in"; x: number; y: number; heading: number; flash: boolean }
+  | { type: "in"; x: number; y: number; z: number; heading: number; flash: boolean }
   | { type: "act"; a: ActionKind; id?: string };
 
 export type HostMsg =
@@ -150,4 +160,4 @@ export type HostMsg =
   | { type: "snap"; state: GameState }
   | { type: "kick"; reason: string };
 
-export type ActionKind = "unlock" | "booth" | "popper" | "revive";
+export type ActionKind = "unlock" | "booth" | "popper" | "revive" | "finishmap";

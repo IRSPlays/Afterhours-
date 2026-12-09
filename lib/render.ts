@@ -66,12 +66,13 @@ export function orientationProjector(
 // Network snapshots arrive ~10x a second; glide other players and guests between them.
 const shown = new Map<string, Vec>();
 function glide(id: string, target: Vec, dt: number): Vec {
-  const cur = shown.get(id);
+  const cur = shown.get(id) as (Vec & { z?: number }) | undefined;
   if (!cur || dist(cur, target) > 6) {
-    const p = { x: target.x, y: target.y };
+    const p = { x: target.x, y: target.y, z: (target as { z?: number }).z };
     shown.set(id, p);
     return p;
   }
+  cur.z = (target as { z?: number }).z;
   const k = Math.min(1, dt * 10);
   cur.x += (target.x - cur.x) * k;
   cur.y += (target.y - cur.y) * k;
@@ -88,8 +89,9 @@ export function project(v: View, p: Vec, heightM: number) {
   const d = Math.max(dist(v.me, p), 1.2);
   const rel = angleDiff(v.heading, bearing(v.me, p));
   if (v.xr) {
-    const g = v.xr(p.x, p.y, 0);
-    const top = v.xr(p.x, p.y, heightM);
+    const z = (p as { z?: number }).z ?? 0; // floor height where this thing stands (from mapping)
+    const g = v.xr(p.x, p.y, z);
+    const top = v.xr(p.x, p.y, z + heightM);
     if (!g || !top) return { d, rel, x: 0, y: 0, size: 0, visible: false };
     return {
       d, rel, x: g.x, y: g.y,
@@ -851,14 +853,23 @@ function drawRadar(v: View) {
     const ry = dx * Math.sin(a) + dy * Math.cos(a);
     return { x: (rx / range) * R, y: (-ry / range) * R };
   };
-  const c = toScreen(0, 0);
   void ox; void oy;
-  ctx.strokeStyle = "rgba(255,90,90,0.55)";
-  ctx.setLineDash([4, 4]);
-  ctx.beginPath();
-  ctx.arc(c.x, c.y, (s.settings.radius / range) * R, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.setLineDash([]);
+  if (s.crumbs.length) {
+    // the mapped walkable area
+    ctx.fillStyle = s.phase === "mapping" ? "rgba(127,216,255,0.55)" : "rgba(190,220,150,0.16)";
+    for (const cr of s.crumbs) {
+      const q = toScreen(cr[0], cr[1]);
+      if (q.x * q.x + q.y * q.y < R * R) ctx.fillRect(q.x - 1.5, q.y - 1.5, 3, 3);
+    }
+  } else {
+    const c = toScreen(0, 0);
+    ctx.strokeStyle = "rgba(255,90,90,0.55)";
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, (s.settings.radius / range) * R, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
 
   const dot = (wx: number, wy: number, color: string, size: number, shape: "dot" | "sq" | "tri" = "dot", alpha = 1) => {
     const p = toScreen(wx, wy);

@@ -26,6 +26,13 @@ The camera, GPS and compass only work over **HTTPS**, so deploy it before playin
    - **GPS**: big outdoor parks only (60 m+), because GPS is only accurate to ±5–10 m.
    - **JOYSTICK**: testing on a computer.
 
+   - **LAYOUT → MAP BY WALKING** (default, for indoor play centres with tables, play structures and uneven floors):
+     after calibrating, everyone walks the paths they're allowed to use while the lights stay on and nothing hunts.
+     The radar shows the mapped spots. When there are enough, the host taps **DONE · OPEN THE PARK**.
+     Coins, rooms, booths and the Party Guests' routes are then placed **only on spots someone walked**,
+     at the height they were walked (ramps, steps, raised platforms in AR mode). Nothing spawns inside a table or a ball pit.
+   - **LAYOUT → OPEN AREA**: an empty field. Things are scattered in a circle of the chosen radius.
+
     One person taps **HOST A GAME** and reads out the 4-letter code. Everyone else taps **JOIN A GAME**.
 
 Multiplayer is peer-to-peer (WebRTC). The free PeerJS cloud server introduces the phones to each other, so no game server is needed.

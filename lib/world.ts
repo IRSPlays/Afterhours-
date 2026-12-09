@@ -1,7 +1,7 @@
 import { GUEST_NAMES, GUEST_TINTS, scaleOf, type Settings } from "./config";
 import { dist, type Vec } from "./geo";
 import { mulberry32, range, type Rng } from "./rng";
-import type { Booth, Item, Monster, Room } from "./types";
+import type { Booth, Crumb, Item, Monster, Room } from "./types";
 
 const ROOM_NAMES = ["STAFF ROOM", "FIRST AID", "LOST & FOUND", "COSTUME CLOSET"];
 
@@ -136,4 +136,139 @@ export function makeMonsters(count: number): Monster[] {
     wy: 0,
     respawnAt: 0,
   }));
+}
+
+// ---------------------------------------------------------------- mapped layouts (indoor / obstacles)
+
+type P3 = { x: number; y: number; z: number };
+const asP = (c: Crumb): P3 => ({ x: c[0], y: c[1], z: c[2] });
+
+/** The walked spot farthest from everything in `avoid` (sampled), for tickets, exits, guests. */
+export function crumbSpot(crumbs: Crumb[], avoid: Vec[], samples = 40): P3 {
+  let best = asP(crumbs[0]);
+  let bestGap = -1;
+  for (let i = 0; i < samples; i++) {
+    const c = asP(crumbs[Math.floor(Math.random() * crumbs.length)]);
+    const gap = avoid.reduce((m, q) => Math.min(m, dist(c, q)), Infinity);
+    if (gap > bestGap) {
+      bestGap = gap;
+      best = c;
+    }
+  }
+  return best;
+}
+
+export const randomCrumb = (crumbs: Crumb[]) => asP(crumbs[Math.floor(Math.random() * crumbs.length)]);
+
+export function nearestZ(crumbs: Crumb[], p: Vec) {
+  let best = 0, bd = Infinity;
+  for (const c of crumbs) {
+    const d = (c[0] - p.x) ** 2 + (c[1] - p.y) ** 2;
+    if (d < bd) {
+      bd = d;
+      best = c[2];
+    }
+  }
+  return best;
+}
+
+/** Build the level only on spots people actually walked, so everything is reachable. */
+export function generateFromCrumbs(crumbs: Crumb[], seed: number): World & { radius: number } {
+  const rng = mulberry32(seed);
+  const pts = crumbs.map(asP);
+  const radius = Math.max(6, Math.min(90, Math.max(...pts.map((p) => Math.hypot(p.x, p.y))) + 2));
+  const used = new Set<number>();
+  const taken: Vec[] = [{ x: 0, y: 0 }];
+  const items: Item[] = [];
+  let n = 0;
+  const id = (p: string) => `${p}${n++}`;
+
+  const far = (minGap: number, avoidStart = 0): number => {
+    let bi = -1, bg = -1;
+    for (let k = 0; k < 60; k++) {
+      const i = Math.floor(rng() * pts.length);
+      if (used.has(i)) continue;
+      if (Math.hypot(pts[i].x, pts[i].y) < avoidStart) continue;
+      const g = taken.reduce((m, q) => Math.min(m, dist(pts[i], q)), Infinity);
+      if (g >= minGap) return i;
+      if (g > bg) {
+        bg = g;
+        bi = i;
+      }
+    }
+    return bi >= 0 ? bi : Math.floor(rng() * pts.length);
+  };
+  const claim = (i: number) => {
+    used.add(i);
+    taken.push(pts[i]);
+    return pts[i];
+  };
+
+  const rooms: Room[] = [];
+  const roomCount = radius >= 30 ? 3 : radius >= 12 ? 2 : 1;
+  for (let i = 0; i < roomCount; i++) {
+    const p = claim(far(radius * 0.6, radius * 0.3));
+    rooms.push({ id: id("r"), name: ["STAFF ROOM", "FIRST AID", "LOST & FOUND"][i], ...p, cost: i === 0 ? 4 : 6, unlocked: false });
+  }
+  const booths: Booth[] = [];
+  for (let i = 0; i < (radius >= 12 ? 2 : 1); i++) booths.push({ id: id("b"), ...claim(far(radius * 0.5, radius * 0.2)) });
+
+  // Coin trails hop along neighbouring walked spots, so they follow real walkways.
+  const trail = (start: number, len: number) => {
+    let cur = start;
+    let dir: Vec | null = null;
+    let last = -1;
+    for (let k = 0; k < len; k++) {
+      const p = claim(cur);
+      items.push({ id: id("c"), kind: "coin", x: p.x, y: p.y, z: p.z });
+      last = cur;
+      let next = -1, score = Infinity;
+      for (let j = 0; j < pts.length; j++) {
+        if (used.has(j)) continue;
+        const d = dist(pts[j], p);
+        if (d < 0.9 || d > 2.8) continue;
+        const v = { x: (pts[j].x - p.x) / d, y: (pts[j].y - p.y) / d };
+        const turn = dir ? 1 - (v.x * dir.x + v.y * dir.y) : 0;
+        const sc = Math.abs(d - 1.6) + turn * 1.5;
+        if (sc < score) {
+          score = sc;
+          next = j;
+        }
+      }
+      if (next < 0) break;
+      dir = { x: (pts[next].x - p.x) / dist(pts[next], p), y: (pts[next].y - p.y) / dist(pts[next], p) };
+      cur = next;
+    }
+    return last;
+  };
+  // starter trail: begins a couple of metres from the start spot
+  let s0 = pts.findIndex((p) => Math.hypot(p.x, p.y) > 2 && Math.hypot(p.x, p.y) < 5);
+  if (s0 < 0) s0 = far(2);
+  trail(s0, 4);
+  const trails = Math.max(3, Math.round(pts.length / 14));
+  for (let t = 0; t < trails; t++) {
+    const end = trail(far(3, 1.5), 3 + Math.floor(rng() * 3));
+    if (end >= 0 && rng() < 0.5) {
+      // a reward waiting at the end of some trails
+      const near = pts.findIndex((p, j) => !used.has(j) && dist(p, pts[end]) < 2.5);
+      if (near >= 0) {
+        const p = claim(near);
+        items.push({ id: id("p"), kind: rng() < 0.6 ? "battery" : "bigcoin", x: p.x, y: p.y, z: p.z });
+      }
+    }
+  }
+  const loose = Math.round(pts.length / 10);
+  for (let i = 0; i < loose; i++) {
+    const p = claim(far(1.8, 1));
+    items.push({ id: id("c"), kind: "coin", x: p.x, y: p.y, z: p.z });
+  }
+  for (let i = 0; i < Math.max(3, Math.round(pts.length / 25)); i++) {
+    const p = claim(far(3, radius * 0.3));
+    items.push({ id: id("p"), kind: "battery", x: p.x, y: p.y, z: p.z });
+  }
+  for (let i = 0; i < 2; i++) {
+    const p = claim(far(3, radius * 0.4));
+    items.push({ id: id("p"), kind: "bigcoin", x: p.x, y: p.y, z: p.z });
+  }
+  return { items, rooms, booths, radius };
 }

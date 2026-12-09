@@ -5,7 +5,7 @@ import {
 } from "./config";
 import { angleDiff, bearing, dist, moveToward, type Vec } from "./geo";
 import type { ActionKind, EventKind, GameEvent, GameState, LobbyPlayer, Monster, Player } from "./types";
-import { edgeSpot, generateWorld, makeMonsters } from "./world";
+import { crumbSpot, edgeSpot, generateFromCrumbs, generateWorld, makeMonsters, nearestZ, randomCrumb } from "./world";
 import { scaleOf } from "./config";
 
 const K = (s: GameState) => scaleOf(s.settings.radius);
@@ -23,14 +23,15 @@ export function newPlayer(lp: LobbyPlayer): Player {
 
 export function createGame(settings: Settings, lobby: LobbyPlayer[]): GameState {
   const seed = Math.floor(Math.random() * 1e9);
-  const world = generateWorld(settings, seed);
+  const mapped = settings.layout === "map";
+  const world = mapped ? { items: [], rooms: [], booths: [] } : generateWorld(settings, seed);
   const pace = PACES[settings.pace];
   const players: Record<string, Player> = {};
   lobby.forEach((lp, i) => (players[lp.id] = newPlayer({ ...lp, color: lp.color || PLAYER_COLORS[i % 4] })));
   return {
-    seed, settings, t: 0, phase: "lights", phaseStart: 0, phaseEnd: rnd(...pace.firstLight),
+    seed, settings: { ...settings }, t: 0, phase: mapped ? "mapping" : "lights", phaseStart: 0, phaseEnd: mapped ? Infinity : rnd(...pace.firstLight),
     blackouts: 0, coins: 0, tickets: 0, escape: 0, players,
-    monsters: makeMonsters(settings.monsters), ...world, exit: null, decoys: [], events: [], seq: 0,
+    monsters: makeMonsters(settings.monsters), ...world, exit: null, decoys: [], events: [], seq: 0, crumbs: [],
   };
 }
 
@@ -38,6 +39,42 @@ function emit(s: GameState, kind: EventKind, e: Partial<GameEvent> = {}) {
   s.seq += 1;
   s.events.push({ seq: s.seq, t: s.t, kind, ...e });
   if (s.events.length > 40) s.events.splice(0, s.events.length - 40);
+}
+
+/** A spawn point: a walked spot far from `avoid` when the area was mapped, else the edge of the circle. */
+function spot(s: GameState, avoid: Vec[], rFrac = 1, minR = 0.75) {
+  return s.crumbs.length ? crumbSpot(s.crumbs, avoid) : edgeSpot(s.settings.radius * rFrac, avoid, minR);
+}
+
+const MAX_CRUMBS = 260;
+
+/** While mapping, drop a crumb wherever anyone walks somewhere new. */
+function recordCrumbs(s: GameState) {
+  const gap = s.crumbs.length > MAX_CRUMBS * 0.8 ? 1.4 : 0.9;
+  for (const p of Object.values(s.players)) {
+    if (!p.connected) continue;
+    let near = Infinity;
+    for (const c of s.crumbs) near = Math.min(near, (c[0] - p.x) ** 2 + (c[1] - p.y) ** 2);
+    if (near >= gap * gap && s.crumbs.length < MAX_CRUMBS) {
+      const r = (v: number) => Math.round(v * 100) / 100;
+      s.crumbs.push([r(p.x), r(p.y), r(p.z ?? 0)]);
+    }
+  }
+}
+
+export const MIN_CRUMBS = 12;
+
+function finishMapping(s: GameState) {
+  const w = generateFromCrumbs(s.crumbs, s.seed);
+  s.items = w.items;
+  s.rooms = w.rooms;
+  s.booths = w.booths;
+  s.settings.radius = Math.round(w.radius);
+  const pace = PACES[s.settings.pace];
+  s.phase = "lights";
+  s.phaseStart = s.t;
+  s.phaseEnd = s.t + rnd(...pace.firstLight);
+  emit(s, "mapdone", { n: s.crumbs.length });
 }
 
 const alivePlayers = (s: GameState) => Object.values(s.players).filter((p) => !p.down);
@@ -57,8 +94,9 @@ function startBlackout(s: GameState) {
   const R = s.settings.radius;
   const avoid: Vec[] = Object.values(s.players);
   for (const m of s.monsters) {
-    const p = edgeSpot(R, avoid);
-    Object.assign(m, { ...p, state: "roam", target: null, lit: 0, grab: 0, wx: p.x * 0.3, wy: p.y * 0.3 });
+    const p = spot(s, avoid);
+    const w = s.crumbs.length ? randomCrumb(s.crumbs) : { x: p.x * 0.3, y: p.y * 0.3 };
+    Object.assign(m, { ...p, state: "roam", target: null, lit: 0, grab: 0, wx: w.x, wy: w.y });
     avoid.push(p);
   }
   for (const p of Object.values(s.players)) {
@@ -70,7 +108,7 @@ function startBlackout(s: GameState) {
   const spawn = Math.min(2, remaining);
   const taken: Vec[] = [...Object.values(s.players)];
   for (let i = 0; i < spawn; i++) {
-    const p = edgeSpot(R * 0.92, taken, 0.35);
+    const p = spot(s, taken, 0.92, 0.35);
     taken.push(p);
     s.items.push({ id: `t${s.blackouts}_${i}`, kind: "ticket", ...p });
   }
@@ -88,8 +126,8 @@ function startLights(s: GameState) {
   s.decoys = [];
   // A small reward for surviving: a couple of fresh batteries and coins.
   const R = s.settings.radius;
-  for (let i = 0; i < 2; i++) s.items.push({ id: `rb${s.blackouts}_${i}`, kind: "battery", ...edgeSpot(R * 0.9, Object.values(s.players), 0.3) });
-  for (let i = 0; i < 4; i++) s.items.push({ id: `rc${s.blackouts}_${i}`, kind: "coin", ...edgeSpot(R * 0.95, Object.values(s.players), 0.2) });
+  for (let i = 0; i < 2; i++) s.items.push({ id: `rb${s.blackouts}_${i}`, kind: "battery", ...spot(s, Object.values(s.players), 0.9, 0.3) });
+  for (let i = 0; i < 4; i++) s.items.push({ id: `rc${s.blackouts}_${i}`, kind: "coin", ...spot(s, Object.values(s.players), 0.95, 0.2) });
   emit(s, "lightson", { n: s.blackouts });
 }
 
@@ -98,6 +136,10 @@ function startLights(s: GameState) {
 export function step(s: GameState, dt: number) {
   if (s.phase === "won" || s.phase === "lost") return;
   s.t += dt;
+  if (s.phase === "mapping") {
+    recordCrumbs(s);
+    return;
+  }
   const pace = PACES[s.settings.pace];
 
   if (s.phase === "lights" && s.t >= s.phaseEnd - pace.flicker) {
@@ -150,7 +192,7 @@ export function step(s: GameState, dt: number) {
         emit(s, "ticket", { pid: p.id, x: it.x, y: it.y, n: s.tickets });
         if (s.tickets >= s.settings.tickets && !s.exit) {
           const centre = alivePlayers(s);
-          s.exit = edgeSpot(s.settings.radius * 0.9, centre.length ? centre : [{ x: 0, y: 0 }], 0.6);
+          s.exit = spot(s, centre.length ? centre : [{ x: 0, y: 0 }], 0.9, 0.6);
           emit(s, "exitopen");
         }
       } else {
@@ -195,7 +237,7 @@ function stepMonster(s: GameState, m: Monster, dt: number) {
   if (m.state === "away") return;
   if (m.state === "popped") {
     if (s.t >= m.respawnAt) {
-      const p = edgeSpot(R, players);
+      const p = spot(s, players);
       Object.assign(m, { ...p, state: "roam", lit: 0, grab: 0, target: null });
     }
     return;
@@ -262,10 +304,16 @@ function stepMonster(s: GameState, m: Monster, dt: number) {
       m.state = "roam";
       m.target = null;
       if (dist(m, { x: m.wx, y: m.wy }) < 2 * k) {
-        const a = Math.random() * Math.PI * 2;
-        const r = R * Math.sqrt(Math.random()) * 0.9;
-        m.wx = Math.sin(a) * r;
-        m.wy = Math.cos(a) * r;
+        if (s.crumbs.length) {
+          const c = randomCrumb(s.crumbs);
+          m.wx = c.x;
+          m.wy = c.y;
+        } else {
+          const a = Math.random() * Math.PI * 2;
+          const r = R * Math.sqrt(Math.random()) * 0.9;
+          m.wx = Math.sin(a) * r;
+          m.wy = Math.cos(a) * r;
+        }
       }
       goal = { x: m.wx, y: m.wy };
     }
@@ -276,6 +324,7 @@ function stepMonster(s: GameState, m: Monster, dt: number) {
     m.facing = bearing(m, goal);
     m.x = next.x;
     m.y = next.y;
+    if (s.crumbs.length) m.z = nearestZ(s.crumbs, m);
   }
   // Unlocked rooms are sanctuary: guests can't step inside.
   for (const r of s.rooms) {
@@ -302,7 +351,7 @@ function stepMonster(s: GameState, m: Monster, dt: number) {
         target.invulnUntil = s.t + 12;
         emit(s, "caught", { pid: target.id, text: m.name, n: target.lives });
       }
-      const p = edgeSpot(R, players);
+      const p = spot(s, players);
       Object.assign(m, { ...p, state: "roam", grab: 0, target: null });
     }
   } else {
@@ -312,11 +361,12 @@ function stepMonster(s: GameState, m: Monster, dt: number) {
 
 // ---------------------------------------------------------------- input
 
-export function applyInput(s: GameState, pid: string, x: number, y: number, heading: number, flash: boolean) {
+export function applyInput(s: GameState, pid: string, x: number, y: number, heading: number, flash: boolean, z = 0) {
   const p = s.players[pid];
   if (!p) return;
   p.x = x;
   p.y = y;
+  p.z = z;
   p.heading = heading;
   p.flash = flash && p.battery > 0 && !p.down;
   p.connected = true;
@@ -346,6 +396,12 @@ const PRIZES = [
 export function applyAction(s: GameState, pid: string, a: ActionKind, id?: string) {
   const p = s.players[pid];
   if (!p || p.down || s.phase === "won" || s.phase === "lost") return;
+  if (a === "finishmap") {
+    if (s.phase !== "mapping") return;
+    if (s.crumbs.length < MIN_CRUMBS) return emit(s, "deny", { pid, text: `WALK MORE · ${s.crumbs.length}/${MIN_CRUMBS} SPOTS` });
+    return finishMapping(s);
+  }
+  if (s.phase === "mapping") return;
   if (a === "popper") {
     if (p.poppers <= 0) return emit(s, "deny", { pid, text: "NO POPPERS" });
     p.poppers -= 1;

@@ -7,7 +7,7 @@ import { angleDiff, bearing, clamp, dist, toLocal } from "@/lib/geo";
 import { burstConfetti, orientationProjector, drawBackdrop, drawWorld, floatText, project, type Fonts, type Particle, type View } from "@/lib/render";
 import type { Sensors } from "@/lib/sensors";
 import type { Session } from "@/lib/session";
-import { availableAction } from "@/lib/sim";
+import { availableAction, MIN_CRUMBS } from "@/lib/sim";
 import type { GameEvent, GameState, Phase } from "@/lib/types";
 import { enableSensors } from "./Lobby";
 import { XRTracker, xrSupported } from "@/lib/xr";
@@ -45,6 +45,7 @@ interface Hud {
   connected: boolean;
   accuracy: number;
   xrLost: boolean;
+  crumbs: number;
 }
 
 interface Card { id: number; kind: string; title: string; sub?: string; tag?: string; dur: number }
@@ -93,7 +94,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
   const [bump, setBump] = useState(0);
 
   const flash = useRef(false);
-  const local = useRef({ x: 0, y: 0, simHeading: 0, joy: { x: 0, y: 0 }, gpsSeen: -1, distSeen: -1, tx: 0, ty: 0, keys: new Set<string>() });
+  const local = useRef({ x: 0, y: 0, z: 0, simHeading: 0, joy: { x: 0, y: 0 }, gpsSeen: -1, distSeen: -1, tx: 0, ty: 0, keys: new Set<string>() });
   const particles = useRef<Particle[]>([]);
   const jump = useRef<{ at: number; tint: string } | null>(null);
   const timing = useRef({ note: 0, beat: 0, ping: 0, buzz: 0 });
@@ -232,6 +233,10 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           flash.current = false;
           showCard({ kind: "lights", tag: `SURVIVED BLACKOUT #${e.n}`, title: "LIGHTS ON", sub: "The guests have gone back to the party. You're safe — for now. Flashlight off to save battery.", dur: 3.8 });
           break;
+        case "mapdone":
+          sound.unlock();
+          showCard({ kind: "lights", tag: `${e.n} SPOTS MAPPED`, title: "PARK OPEN", sub: "Coins are on the paths you walked. Collect what you can while the lights are on.", dur: 3.6 });
+          break;
         case "exitopen":
           sound.win();
           showCard({ kind: "exit", tag: "ALL TICKETS FOUND", title: "EXIT OPEN", sub: "Find the green light. Everyone still standing must reach it together.", dur: 4 });
@@ -331,6 +336,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
         if (X!.cal && X!.tracking) {
           L.x = L.tx = wv.x;
           L.y = L.ty = wv.y;
+          L.z = wv.z;
         }
       } else if (stepLike) {
         // Gyro heading (steady near metal) rotated so 0° = the shared landmark.
@@ -360,7 +366,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           const h = (heading * Math.PI) / 180;
           L.tx += Math.sin(h) * n;
           L.ty += Math.cos(h) * n;
-          const r = Math.hypot(L.tx, L.ty), lim = s.settings.radius;
+          const r = Math.hypot(L.tx, L.ty), lim = s.phase === "mapping" ? 999 : s.settings.radius;
           if (r > lim) {
             L.tx *= lim / r;
             L.ty *= lim / r;
@@ -405,7 +411,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
 
       const battery = me?.battery ?? 0;
       if (battery <= 0 || me?.down) flash.current = false;
-      session.pos = { x: L.x, y: L.y };
+      session.pos = { x: L.x, y: L.y, z: xrOn ? L.z : 0 };
       session.heading = heading;
       session.flash = flash.current;
 
@@ -524,12 +530,13 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           action: availableAction(hs, me.id),
           power: dark ? clamp((s.phaseEnd - s.t) / (s.phaseEnd - s.phaseStart), 0, 1) : 0,
           escape: s.escape / ESCAPE_TIME,
-          oob: session.move === "steps" ? Math.hypot(L.tx, L.ty) >= s.settings.radius - 0.05 : Math.hypot(L.x, L.y) > s.settings.radius + 6,
+          oob: s.phase === "mapping" ? false : session.move === "steps" ? Math.hypot(L.tx, L.ty) >= s.settings.radius - 0.05 : Math.hypot(L.x, L.y) > s.settings.radius + 6,
           signal: signal === null ? null : signal / Math.max(sk, 0.4),
           safe: room && !me.roomKicked && dark ? room.name : null,
           roomLeft: Math.max(0, ROOM_MAX - me.roomTime),
           connected: session.connected,
           accuracy: sensors.accuracy,
+          crumbs: s.crumbs.length,
           xrLost: !!xr.current?.active && !!xr.current.cal && !xr.current.tracking,
         });
       }
@@ -727,6 +734,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
             </div>
             <div className="status">
               <span className="lvl">LEVEL FUN =)</span>
+              {hud.phase === "mapping" && <span className="ph warn">MAPPING</span>}
               {hud.phase === "lights" && <span className="ph">PARK OPEN · SAFE</span>}
               {hud.phase === "flicker" && <span className="ph warn">⚠ POWER UNSTABLE</span>}
               {hud.phase === "dark" && <span className="ph bad">BLACKOUT · HIDE</span>}
@@ -780,6 +788,27 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
               <div className="bar">
                 <i style={{ width: `${hud.escape * 100}%` }} />
               </div>
+            </div>
+          )}
+
+          {hud.phase === "mapping" && calibrated && (
+            <div className="mapping">
+              <div className="kicker">STEP 2 · MAP THE PLAYGROUND</div>
+              <h2>WALK EVERYWHERE YOU&apos;RE ALLOWED TO GO</h2>
+              <p>
+                Walk along the walkways, between the tables and around the play structures. Coins and everything else will only
+                appear on the paths you walk. Everyone can help. Lights stay on, and nothing hunts you yet.
+              </p>
+              <div className="map-count">
+                <b>{hud.crumbs}</b> SPOTS MAPPED {hud.crumbs < MIN_CRUMBS ? `· NEED ${MIN_CRUMBS}` : hud.crumbs < 40 ? "· MORE IS BETTER" : "· GREAT"}
+              </div>
+              {session.isAuthority ? (
+                <button className="btn primary" disabled={hud.crumbs < MIN_CRUMBS} onClick={() => session.act("finishmap")}>
+                  DONE · OPEN THE PARK <small>{hud.crumbs}</small>
+                </button>
+              ) : (
+                <p className="tiny">THE HOST TAPS DONE WHEN EVERYONE HAS WALKED AROUND</p>
+              )}
             </div>
           )}
 

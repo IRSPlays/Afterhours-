@@ -147,7 +147,7 @@ export class XRTracker {
   /** The player's position (metres) and heading (degrees, 0 = towards landmark) in the game world. */
   world() {
     const c = this.cal;
-    if (!c) return { x: 0, y: 0, heading: 0 };
+    if (!c) return { x: 0, y: 0, heading: 0, pitch: 0, z: 0 };
     const dx = this.pos[0] - c.c[0], dz = this.pos[2] - c.c[2];
     const x = -dx * c.fz + dz * c.fx;
     const y = dx * c.fx + dz * c.fz;
@@ -156,7 +156,10 @@ export class XRTracker {
     const heading = ((Math.atan2(rx, ry) * 180) / Math.PI + 360) % 360;
     // how far above the horizon we're looking, for the radar / fallbacks
     const pitch = (Math.asin(Math.max(-1, Math.min(1, this.fwd[1]))) * 180) / Math.PI;
-    return { x, y, heading, pitch };
+    // Floor height under you, relative to the calibration spot: how much the phone rose or fell.
+    // (Climbing onto a raised play mat lifts the phone by the same amount.)
+    const z = Math.round((this.pos[1] - c.c[1]) * 10) / 10;
+    return { x, y, heading, pitch, z };
   }
 
   /** Project a game-world point `h` metres above the ground to screen pixels. Null if behind you. */

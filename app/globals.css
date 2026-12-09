@@ -443,3 +443,12 @@ canvas.fx { position: absolute; inset: 0; width: 100%; height: 100%; }
 .lowfx * { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 .lowfx .action-btn { animation: none; }
 .lowfx .card.blackout h1 { text-shadow: none; }
+
+.mapping {
+  position: absolute; left: 12px; right: 12px; bottom: calc(190px + var(--safe-b)); display: grid; gap: 8px; padding: 14px;
+  background: rgba(8,7,5,0.85); border: 1px solid rgba(127,216,255,0.4); animation: screenIn 0.5s both;
+}
+.mapping h2 { font-family: var(--display); font-size: 28px; line-height: 1; letter-spacing: 0.04em; }
+.mapping p { font-family: var(--type); font-size: 13px; line-height: 1.45; color: #d8cfb0; }
+.map-count { font-family: var(--hud); font-size: 20px; letter-spacing: 0.1em; color: #7fd8ff; }
+.map-count b { font-weight: 400; font-size: 30px; }

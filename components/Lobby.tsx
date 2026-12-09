@@ -254,14 +254,29 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
               </p>
             </div>
             <div className="field">
-              <label>PLAY AREA RADIUS · CENTRED ON YOU NOW</label>
+              <label>LAYOUT</label>
               <Seg
-                value={s.radius}
-                options={move === "gps" ? [[40, "40m"], [60, "60m"], [90, "90m"]] : [[10, "10m"], [15, "15m"], [25, "25m"], [40, "40m"]]}
-                onChange={(v) => session.setSettings({ radius: v })}
+                value={s.layout}
+                options={[["map", "MAP BY WALKING"], ["circle", "OPEN AREA"]]}
+                onChange={(v) => session.setSettings({ layout: v })}
               />
-              <p className="tiny">{s.radius * 2}m across · {s.radius <= 12 ? "small playground" : s.radius <= 25 ? "playground / field" : "park"}</p>
+              <p className="tiny">
+                {s.layout === "map"
+                  ? "INDOORS / TABLES / PLAY STRUCTURES · you walk the paths first, then things only appear where you can reach them"
+                  : "EMPTY FIELDS · things are scattered in a circle around the start"}
+              </p>
             </div>
+            {s.layout === "circle" && (
+              <div className="field">
+                <label>PLAY AREA RADIUS · CENTRED ON YOU NOW</label>
+                <Seg
+                  value={s.radius}
+                  options={move === "gps" ? [[40, "40m"], [60, "60m"], [90, "90m"]] : [[10, "10m"], [15, "15m"], [25, "25m"], [40, "40m"]]}
+                  onChange={(v) => session.setSettings({ radius: v })}
+                />
+                <p className="tiny">{s.radius * 2}m across · {s.radius <= 12 ? "small playground" : s.radius <= 25 ? "playground / field" : "park"}</p>
+              </div>
+            )}
             <div className="field">
               <label>GUESTS</label>
               <Seg value={s.monsters} options={[[1, "1"], [2, "2"], [3, "3"], [4, "4"]]} onChange={(v) => session.setSettings({ monsters: v })} />
