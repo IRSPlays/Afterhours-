@@ -29,7 +29,7 @@ export function createGame(settings: Settings, lobby: LobbyPlayer[]): GameState 
   const players: Record<string, Player> = {};
   lobby.forEach((lp, i) => (players[lp.id] = newPlayer({ ...lp, color: lp.color || PLAYER_COLORS[i % 4] })));
   return {
-    seed, settings: { ...settings }, t: 0, phase: mapped ? "mapping" : "lights", phaseStart: 0, phaseEnd: mapped ? Infinity : rnd(...pace.firstLight),
+    seed, settings: { ...settings }, t: 0, phase: mapped ? "mapping" : "lights", phaseStart: 0, phaseEnd: mapped ? 1e9 : rnd(...pace.firstLight),
     blackouts: 0, coins: 0, tickets: 0, escape: 0, players,
     monsters: makeMonsters(settings.monsters), ...world, exit: null, decoys: [], events: [], seq: 0, crumbs: [],
   };
