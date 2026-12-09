@@ -353,7 +353,7 @@ export class World3D {
     const { w, h } = b;
     // LOW draws the 3D layer at 0.6× and lets the browser stretch it: far fewer pixels to shade.
     // HIGH starts sharp and gives up resolution (down to 0.65×) whenever frames run long: see `scale`.
-    const raw = Math.max(0.4, (this.low ? 1 : Math.min(1.5, devicePixelRatio || 1) * this.scale) * RES_K[perf.res]);
+    const raw = Math.max(0.3, (this.low ? 1 : Math.min(1.5, devicePixelRatio || 1) * this.scale) * RES_K[perf.res]);
     const dpr = Math.round(raw * 20) / 20; // 0.05 steps, so small changes don't resize every frame
     if (w !== this.size.w || h !== this.size.h || dpr !== this.size.dpr) {
       this.size = { w, h, dpr };

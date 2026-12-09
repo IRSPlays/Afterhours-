@@ -262,7 +262,7 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
                   <label>RESOLUTION · LOWER = FASTER, LESS SHARP</label>
                   <Seg
                     value={res}
-                    options={[["high", "HIGH"], ["medium", "MEDIUM"], ["low", "LOW"]]}
+                    options={[["high", "HIGH"], ["medium", "MEDIUM"], ["low", "LOW"], ["xlow", "EXTRA LOW"]]}
                     onChange={(v) => {
                       setRes(v);
                       setResState(v);

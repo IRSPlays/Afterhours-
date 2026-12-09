@@ -185,7 +185,7 @@ function Pager({ hud, name, sense, trk, onLight, onPopper, onMenu }: {
       <div className="crt">
         <canvas ref={trk} className="trk" aria-label="Motion tracker" />
         <div className="trk-lbl">
-          {glitchText(`TRACK ${hud.range}m · ${hud.contacts ? `${hud.contacts} C0NTACT${hud.contacts > 1 ? "S" : ""}` : "CLE_R"}`, alarm)}
+          {glitchText(`${hud.range}m · ${hud.contacts ? `${hud.contacts} C0NTACT${hud.contacts > 1 ? "S" : ""}` : "CLE_R"}`, alarm)}
         </div>
         <div className="pg-stats">
           <div className="row">
@@ -694,7 +694,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
 
       // --- canvases
       // 2D overlay: LOW draws at 0.75× (only labels and particles live here); HIGH caps at 1.5×
-      const dpr = Math.max(0.5, (perf.low ? 1 : Math.min(1.5, devicePixelRatio || 1)) * RES_K[perf.res]);
+      const dpr = Math.max(0.4, (perf.low ? 1 : Math.min(1.5, devicePixelRatio || 1)) * RES_K[perf.res]);
       const w = innerWidth, h = innerHeight;
       view.current = { w, h, heading, pitch };
       for (const c of [fx.current, bg.current]) {
@@ -1336,7 +1336,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
             <div className="field">
               <label>RESOLUTION · LOWER = FASTER, LESS SHARP</label>
               <div className="seg">
-                {([["high", "HIGH"], ["medium", "MEDIUM"], ["low", "LOW"]] as [Res, string][]).map(([v, l]) => (
+                {([["high", "HIGH"], ["medium", "MEDIUM"], ["low", "LOW"], ["xlow", "EXTRA LOW"]] as [Res, string][]).map(([v, l]) => (
                   <button
                     key={v}
                     className={perf.res === v ? "on" : ""}

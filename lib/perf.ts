@@ -1,11 +1,11 @@
 // Graphics quality. LOW drops the expensive effects (glow, film grain, blend modes, video filters,
 // motion blur) for slower phones. Gameplay is identical.
-// Resolution is a separate choice (HIGH / MEDIUM / LOW): how many pixels the camera feed, the 3D layer
+// Resolution is a separate choice (HIGH / MEDIUM / LOW / EXTRA LOW): how many pixels the camera feed, the 3D layer
 // and the 2D overlay use. If the player hasn't picked one, it follows the graphics setting.
-export type Res = "high" | "medium" | "low";
-export const RES_K: Record<Res, number> = { high: 1, medium: 0.75, low: 0.55 };
+export type Res = "high" | "medium" | "low" | "xlow";
+export const RES_K: Record<Res, number> = { high: 1, medium: 0.75, low: 0.55, xlow: 0.4 };
 /** Camera feed size for each resolution (the picture is only a backdrop). */
-export const RES_CAM: Record<Res, [number, number]> = { high: [1280, 720], medium: [960, 540], low: [640, 360] };
+export const RES_CAM: Record<Res, [number, number]> = { high: [1280, 720], medium: [960, 540], low: [640, 360], xlow: [320, 240] };
 
 export const perf = { low: false, chosen: false, res: "high" as Res, resChosen: false };
 
@@ -19,7 +19,7 @@ export function initPerf() {
   } catch {
     /* private mode */
   }
-  if (res === "high" || res === "medium" || res === "low") {
+  if (res === "high" || res === "medium" || res === "low" || res === "xlow") {
     perf.res = res;
     perf.resChosen = true;
   }

@@ -936,3 +936,25 @@ canvas.gl { display: none; }
 .pg-light.on span { text-shadow: 0 1px 0 rgba(255,255,255,0.4); }
 /* world tags: solid dark backing, no colour fringe on the letters */
 .toast { background: rgba(10,5,0,0.86); text-shadow: 0 1px 0 #000; }
+
+/* ============================================================ pager: fits narrow phones (360px and up)
+   The button column and the tracker shrink with the screen, so the numbers always have room. */
+.pager { --bw: clamp(90px, 27vw, 118px); --tw: clamp(84px, 25vw, 124px); }
+.pager .crt { width: calc(100% - var(--bw) - 38px); }
+.pager .trk { width: var(--tw); height: 104px; }
+.pager .trk-lbl { max-width: calc(var(--tw) - 4px); overflow: hidden; font-size: 12px; }
+.pager .pg-stats { left: calc(var(--tw) + 2px); right: 6px; min-width: 0; }
+.pager .pg-stats .row { font-size: clamp(14px, 4.1vw, 17px); gap: 4px; }
+.pager .pg-stats .row span { overflow: hidden; text-overflow: clip; }
+.pager .pg-stats .row b { flex: none; }
+.pager .pg-stats .st { font-size: clamp(11px, 3.2vw, 13px); text-overflow: clip; }
+.pager .pg-stats .sq { font-size: clamp(11px, 3.2vw, 13px); letter-spacing: 1px; }
+.pg-light { width: var(--bw); font-size: clamp(20px, 6vw, 25px); }
+.pg-menu { width: calc(var(--bw) * 0.44); font-size: clamp(12px, 3.6vw, 15px); }
+.pg-pop { right: calc(12px + var(--bw) * 0.44 + 8px); width: calc(var(--bw) * 0.56 - 8px); font-size: clamp(14px, 4vw, 17px); }
+.pg-pop img { width: clamp(18px, 5.5vw, 24px); height: auto; }
+/* printed label and the marker name share the top edge without overlapping */
+.pg-label { max-width: 44%; overflow: hidden; white-space: nowrap; font-size: 13px; }
+.pg-name { left: auto; right: 86px; max-width: 34%; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+/* four resolution choices: let the longest one wrap onto two lines */
+.seg button { line-height: 1.1; }
