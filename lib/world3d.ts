@@ -331,7 +331,8 @@ export class World3D {
   /** Match the camera picture: same pose and lens as the 2D projection. */
   private syncCamera(b: CamBasis) {
     const { w, h } = b;
-    const dpr = this.low ? 1 : Math.min(1.5, devicePixelRatio || 1);
+    // LOW draws the 3D layer at 3/4 resolution and lets the browser stretch it: far fewer pixels to shade.
+    const dpr = this.low ? 0.75 : Math.min(1.5, devicePixelRatio || 1);
     if (w !== this.size.w || h !== this.size.h || dpr !== this.size.dpr) {
       this.size = { w, h, dpr };
       this.r.setPixelRatio(dpr);

@@ -877,3 +877,22 @@ canvas.gl { display: none; }
 /* how-to: the staff-room memos get pinned with tape */
 .memo::before { background: rgba(190,190,180,0.85); clip-path: polygon(0 8%, 6% 0, 12% 10%, 100% 0, 96% 50%, 100% 100%, 8% 92%, 3% 100%, 0 60%); }
 .howto .kicker { font-family: var(--marker); letter-spacing: 0.02em; color: #f2e26a; font-size: 20px; rotate: -2deg; }
+
+/* ============================================================ LOW graphics: the rest
+   Every full-screen layer over the live camera is blended again on every camera frame, and filters,
+   blend modes and drop-shadows are the costly kind. LOW keeps the look and drops those. */
+.lowfx .screen, .lowfx .pause, .lowfx .end, .lowfx .calib-panel, .lowfx .mapping { animation: none; }
+.lowfx .cam-smudge, .lowfx .cam-vhs, .lowfx .cam-frame { display: none; }
+.lowfx .pager, .lowfx .pa { filter: none; }
+.lowfx .pa::before, .lowfx .pg-body::before, .lowfx .pg-body::after, .lowfx .btn::before, .lowfx .hb-host::before, .lowfx .pg-light::before { display: none; }
+.lowfx .pa span { -webkit-mask-image: none; mask-image: none; }
+.lowfx .crt .glass, .lowfx .pg-crack { display: none; }
+.lowfx .crt { box-shadow: none; }
+.lowfx .pg-stats { text-shadow: none; }
+.lowfx .toast { text-shadow: none; animation-duration: 2.8s; }
+.lowfx .card h1 { animation: none; text-shadow: 0 3px 0 #000; }
+.lowfx .card.blackout::before { animation-duration: 0.2s; }
+.lowfx .pg-led i, .lowfx .pager.alarm .pg-led i, .lowfx .rec .r::before, .lowfx .kicker .dot { animation: none; }
+.lowfx .pager.flicker .pg-led i { animation: none; }
+.lowfx .panel, .lowfx .calib-panel, .lowfx .mapping, .lowfx .end .stats, .lowfx .memo { box-shadow: 0 6px 12px rgba(0,0,0,0.5); }
+.lowfx .action-btn { animation: none; }

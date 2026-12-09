@@ -4,6 +4,7 @@
 //  - everything can go through a big empty-hall reverb
 //  - if a file can't load, the old synthesised version plays instead
 import type { Phase } from "./types";
+import { perf } from "./perf";
 
 const SHOTS = [
   "click", "coin", "battery", "ticket", "unlock", "deny", "pop", "popper", "zap", "blackout", "lightson", "strings",
@@ -19,6 +20,8 @@ interface Loop {
   gain: GainNode;
   pan: StereoPannerNode | null;
   target: number;
+  /** pending pause once it has faded out (a silent loop still costs a decoder) */
+  stopAt?: ReturnType<typeof setTimeout>;
 }
 
 export class Sound {
@@ -54,8 +57,8 @@ export class Sound {
     comp.ratio.value = 4;
     this.master.connect(comp).connect(ctx.destination);
 
-    // Big empty hall: 3 s of decaying noise as the impulse response.
-    const len = Math.floor(ctx.sampleRate * 3);
+    // Big empty hall: decaying noise as the impulse response (shorter on LOW: convolution runs all the time).
+    const len = Math.floor(ctx.sampleRate * (perf.low ? 1.2 : 3));
     const ir = ctx.createBuffer(2, len, ctx.sampleRate);
     for (let c = 0; c < 2; c++) {
       const d = ir.getChannelData(c);
@@ -103,18 +106,30 @@ export class Sound {
         send.gain.value = name === "carnival" ? 0.6 : 0.5;
         gain.connect(send).connect(this.verbIn);
       }
-      el.play().catch(() => {});
-      this.loops.set(name, { el, gain, pan, target: 0 });
+      // play once inside the tap (unlocks it on iOS), then pause: silent loops shouldn't keep decoding
+      const loop: Loop = { el, gain, pan, target: 0 };
+      el.play()
+        .then(() => {
+          if (loop.target === 0) el.pause();
+        })
+        .catch(() => {});
+      this.loops.set(name, loop);
     }
 
-    // One-shots: fetch + decode in the background.
-    for (const name of SHOTS) {
-      fetch(`/sfx/${name}.mp3`)
-        .then((r) => r.arrayBuffer())
-        .then((b) => ctx.decodeAudioData(b))
-        .then((buf) => this.bufs.set(name, buf))
-        .catch(() => {});
-    }
+    // One-shots: fetch + decode in the background, ONE AT A TIME with a breather in between
+    // (decoding ~30 files at once froze slower phones right after START RECORDING).
+    const gap = perf.low ? 120 : 30;
+    (async () => {
+      for (const name of SHOTS) {
+        try {
+          const b = await (await fetch(`/sfx/${name}.mp3`)).arrayBuffer();
+          this.bufs.set(name, await ctx.decodeAudioData(b));
+        } catch {
+          /* missing file: the synth fallback plays instead */
+        }
+        await new Promise((r) => setTimeout(r, gap));
+      }
+    })();
   }
 
   private get now() {
@@ -154,7 +169,14 @@ export class Sound {
     if (Math.abs(l.target - vol) < 0.002) return;
     l.target = vol;
     l.gain.gain.setTargetAtTime(vol, this.now, ramp / 3);
+    if (l.stopAt) clearTimeout(l.stopAt);
+    l.stopAt = undefined;
     if (vol > 0 && l.el.paused) l.el.play().catch(() => {});
+    if (vol === 0 && !l.el.paused) {
+      l.stopAt = setTimeout(() => {
+        if (l.target === 0) l.el.pause();
+      }, ramp * 1000 + 400);
+    }
   }
 
   /**

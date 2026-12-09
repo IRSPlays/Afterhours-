@@ -16,7 +16,8 @@ export function initPerf() {
     return;
   }
   const nav = navigator as Navigator & { deviceMemory?: number };
-  apply((nav.hardwareConcurrency || 8) <= 4 || (nav.deviceMemory ?? 8) <= 3);
+  // 4 GB of RAM or less, or 4 cores or fewer: start on LOW (the in-game watchdog also drops to LOW if it stutters)
+  apply((nav.hardwareConcurrency || 8) <= 4 || (nav.deviceMemory ?? 8) <= 4);
 }
 
 export function setLow(low: boolean, remember = true) {

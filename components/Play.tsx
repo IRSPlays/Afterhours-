@@ -259,6 +259,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
   const fx = useRef<HTMLCanvasElement>(null);
   const gl = useRef<HTMLCanvasElement>(null);
   const trk = useRef<HTMLCanvasElement>(null);
+  const trkAt = useRef(0);
   const world3d = useRef<World3D | null>(null);
   const joyKnob = useRef<HTMLElement>(null);
 
@@ -267,7 +268,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [shake, setShake] = useState(0);
   const [paused, setPaused] = useState(false);
-  const [needTap, setNeedTap] = useState(session.move !== "ar" && !sensors.stream && !sensors.cameraError && !sensors.gpsFix && !sensors.compass);
+  const [needTap, setNeedTap] = useState(session.move !== "ar" && !sensors.stream && !sensors.camAllowed && !sensors.cameraError && !sensors.gpsFix && !sensors.compass);
   // AR / step modes share one calibration: centre spot + common landmark.
   const needsCal = session.move === "ar" || session.move === "steps";
   const [calibrated, setCalibrated] = useState(!needsCal);
@@ -470,6 +471,10 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
     const f = (n: string, fb: string) => css.getPropertyValue(n).trim() || fb;
     fonts.current = { hud: f("--font-hud", "monospace"), type: f("--font-type", "monospace"), display: f("--font-display", "sans-serif"), party: f("--font-party", "cursive") };
     if (video.current) sensors.attach(video.current);
+    // the lobby only asked for the camera; it starts here, when it's actually shown
+    if (!sensors.stream && sensors.camAllowed && video.current && session.move !== "ar") {
+      sensors.startCamera(video.current).then(() => setHasCam(!!sensors.stream));
+    }
     // debug handle for testing (open the page with ?debug)
     if (location.search.includes("debug")) Object.assign(window, { __afterhours: session, __sound: sound, __w3d: world3d });
     setHasCam(!!sensors.stream);
@@ -734,7 +739,8 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
             tc.height = Math.round(th * dpr);
           }
           const t2 = tc.getContext("2d");
-          if (t2 && tw) {
+          if (t2 && tw && (!perf.low || nowMs - trkAt.current > 66)) {
+            trkAt.current = nowMs;
             t2.setTransform(dpr, 0, 0, dpr, 0, 0);
             t2.clearRect(0, 0, tw, th);
             drawRadar(vw, { ctx: t2, cx: tw / 2, cy: th / 2 - 4, R: Math.min(tw, th) / 2 - 10, alarm: dark && danger > 0 });

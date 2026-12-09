@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Sound } from "@/lib/audio";
 import { PACES, type MoveMode, type PaceKey } from "@/lib/config";
 import { useWakeLock } from "@/lib/wakelock";
+import { perf, setLow } from "@/lib/perf";
 import { iceServers } from "@/lib/net";
 import type { Sensors } from "@/lib/sensors";
 import { Session } from "@/lib/session";
@@ -18,14 +19,14 @@ export async function enableSensors(sensors: Sensors, sound: Sound, video: HTMLV
 }
 
 function Checks({ sensors, needGps, needSteps }: { sensors: Sensors; needGps: boolean; needSteps: boolean }) {
-  const cam = sensors.stream ? "ok" : sensors.cameraError ? "bad" : "wait";
+  const cam = sensors.stream || sensors.camAllowed ? "ok" : sensors.cameraError ? "bad" : "wait";
   const gps = sensors.gpsFix ? "ok" : sensors.gpsError ? "bad" : "wait";
   const cmp = sensors.compass ? "ok" : "wait";
   const sym = (s: string) => (s === "ok" ? "✓" : s === "bad" ? "✕" : "…");
   return (
     <div className="checks">
       <div className={`check ${cam}`}>
-        <b>{sym(cam)}</b> CAMERA <em>{sensors.stream ? (sensors.torchSupported ? "+ REAL TORCH" : "SCREEN LIGHT") : sensors.cameraError ? "BLOCKED: BACKUP SCENE" : "WAITING"}</em>
+        <b>{sym(cam)}</b> CAMERA <em>{sensors.stream || sensors.camAllowed ? (sensors.torchSupported ? "+ REAL TORCH" : "SCREEN LIGHT") : sensors.cameraError ? "BLOCKED: BACKUP SCENE" : "WAITING"}</em>
       </div>
       {needGps && (
         <div className={`check ${gps}`}>
@@ -137,9 +138,11 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
     setBusy(false);
   };
 
+  const [low, setLowState] = useState(perf.low);
   const enable = async () => {
     sound.rec();
     await enableSensors(sensors, sound, video.current);
+    sensors.pauseCamera(); // allowed now; it only runs again once the game starts
     setEnabled(true);
   };
 
@@ -242,6 +245,17 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
             ) : (
               <>
                 <Checks sensors={sensors} needGps={false} needSteps={move === "steps"} />
+                <div className="field">
+                  <label>GRAPHICS · PICK LOW IF THIS PHONE LAGS</label>
+                  <Seg
+                    value={low ? "low" : "high"}
+                    options={[["high", "HIGH"], ["low", "LOW · FASTER"]]}
+                    onChange={(v) => {
+                      setLow(v === "low");
+                      setLowState(v === "low");
+                    }}
+                  />
+                </div>
                 <div className="field">
                   <label>YOUR HEIGHT · SETS YOUR STEP LENGTH</label>
                   <Seg

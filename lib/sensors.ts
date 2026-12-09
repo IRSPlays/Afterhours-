@@ -1,4 +1,5 @@
 // Phone hardware: rear camera (+ real torch where the browser allows it), GPS and compass.
+import { perf } from "./perf";
 import { clamp, lerpAngle } from "./geo";
 
 type OrientationEvt = DeviceOrientationEvent & { webkitCompassHeading?: number };
@@ -22,6 +23,8 @@ export class Sensors {
   torchSupported = false;
   torchOn = false;
   cameraError: string | null = null;
+  /** The camera was allowed once: Play can turn it back on without asking again. */
+  camAllowed = false;
 
   lat = 0;
   lon = 0;
@@ -162,7 +165,11 @@ export class Sensors {
     }
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        // The picture is only a backdrop: LOW asks for a small, 24 fps feed, which the camera
+        // and the GPU handle far more cheaply. Never more than 30 fps (some phones default to 60).
+        video: perf.low
+          ? { facingMode: { ideal: "environment" }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24, max: 30 } }
+          : { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } },
         audio: false,
       });
       this.track = this.stream.getVideoTracks()[0];
@@ -171,6 +178,7 @@ export class Sensors {
       video.srcObject = this.stream;
       await video.play().catch(() => {});
       this.cameraError = null;
+      this.camAllowed = true;
       return true;
     } catch (e) {
       this.cameraError = (e as Error).message || "Camera blocked";
@@ -292,6 +300,13 @@ export class Sensors {
   }
 
   /** Release the camera (WebXR needs it for itself). */
+  /** Turn the camera off but remember it's allowed (the lobby doesn't show it, so it shouldn't run). */
+  pauseCamera() {
+    this.stream?.getTracks().forEach((t) => t.stop());
+    this.stream = null;
+    this.track = null;
+  }
+
   stopCamera() {
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
