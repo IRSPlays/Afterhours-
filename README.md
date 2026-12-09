@@ -37,9 +37,18 @@ Multiplayer is peer-to-peer (WebRTC). The free PeerJS cloud server introduces th
 To self-host matchmaking, run `npx peerjs --port 9000` somewhere, then set `NEXT_PUBLIC_PEER_HOST`, `NEXT_PUBLIC_PEER_PORT`,
 `NEXT_PUBLIC_PEER_SECURE` before building.
 
-If phones are on **different networks** (one on 4G, others on the venue Wi-Fi) and can't connect, add your own TURN server
-(for example a free Metered or Cloudflare TURN account) in Vercel's environment variables: `NEXT_PUBLIC_TURN_URL`
-(comma-separated `turn:` URLs), `NEXT_PUBLIC_TURN_USER`, `NEXT_PUBLIC_TURN_PASS`. Easiest is to put every phone on the same Wi-Fi.
+### Playing on different internets (4G + Wi-Fi, different Wi-Fi networks)
+
+Phones on different networks usually can't reach each other directly, so the game relays traffic through a **TURN server**.
+Out of the box it uses PeerJS's free public relay (best-effort). For a reliable one, set **one** of these in
+Vercel → your project → Settings → Environment Variables, then redeploy:
+
+- **Cloudflare TURN** (Cloudflare dashboard → Realtime → TURN Server → create): `CLOUDFLARE_TURN_KEY_ID` and
+  `CLOUDFLARE_TURN_KEY_API_TOKEN`.
+- **Metered TURN** (metered.ca, free tier): `METERED_TURN_API_KEY` and `METERED_TURN_APP` (the `xxx` in `xxx.metered.live`).
+
+The keys stay on the server (`app/api/ice/route.ts` hands each phone short-lived credentials).
+To check the relay works, open the game with `?relay` at the end of the URL on every phone: that forces all traffic through it.
 
 Connections heal themselves: a phone that drops out (screen off, Wi-Fi blip) reconnects on its own and keeps its player;
 the host's room code re-registers if its internet hiccups. **The host's phone runs the game**: keep it on the game screen.

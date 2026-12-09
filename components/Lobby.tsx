@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Sound } from "@/lib/audio";
 import { PACES, type MoveMode, type PaceKey } from "@/lib/config";
 import { useWakeLock } from "@/lib/wakelock";
+import { iceServers } from "@/lib/net";
 import type { Sensors } from "@/lib/sensors";
 import { Session } from "@/lib/session";
 
@@ -64,6 +65,9 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
   const [code, setCode] = useState("");
   const [enabled, setEnabled] = useState(false);
   useWakeLock(); // the host's phone must not lock while people join with the code
+  useEffect(() => {
+    if (mode !== "solo") iceServers(); // fetch relay credentials early so joining isn't slowed down
+  }, [mode]);
   const [move, setMove] = useState<MoveMode>("steps");
   const [height, setHeight] = useState(() => sensors.height);
   const [sens, setSens] = useState(() => sensors.stepSensitivity);

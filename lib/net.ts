@@ -20,20 +20,50 @@ export function makeCode() {
 
 // By default the free PeerJS cloud does matchmaking. To self-host, set NEXT_PUBLIC_PEER_HOST
 // (and optionally NEXT_PUBLIC_PEER_PORT / NEXT_PUBLIC_PEER_PATH / NEXT_PUBLIC_PEER_SECURE).
-// For phones on different networks (e.g. one on 4G), set a TURN server with NEXT_PUBLIC_TURN_URL,
-// NEXT_PUBLIC_TURN_USER, NEXT_PUBLIC_TURN_PASS; otherwise PeerJS's shared public TURN is used.
-function peerOptions() {
-  const host = process.env.NEXT_PUBLIC_PEER_HOST;
-  const turn = process.env.NEXT_PUBLIC_TURN_URL;
-  const config = turn
-    ? {
-        iceServers: [
+//
+// Different internets (one phone on 4G, another on Wi-Fi): phones can rarely reach each other directly,
+// so traffic goes through a TURN relay. /api/ice hands out relay credentials (Cloudflare / Metered if
+// configured on the server, else PeerJS's free public relay).
+type Ice = { urls: string | string[]; username?: string; credential?: string };
+let icePromise: Promise<Ice[] | null> | null = null;
+
+export function iceServers(): Promise<Ice[] | null> {
+  if (!icePromise) {
+    icePromise = (async () => {
+      const turn = process.env.NEXT_PUBLIC_TURN_URL;
+      if (turn) {
+        return [
           { urls: "stun:stun.l.google.com:19302" },
           { urls: turn.split(","), username: process.env.NEXT_PUBLIC_TURN_USER, credential: process.env.NEXT_PUBLIC_TURN_PASS },
-        ],
+        ];
       }
-    : undefined;
-  const base = { debug: 0, ...(config ? { config } : {}) };
+      try {
+        const ctl = new AbortController();
+        const t = setTimeout(() => ctl.abort(), 5000);
+        const r = await fetch("/api/ice", { signal: ctl.signal, cache: "no-store" });
+        clearTimeout(t);
+        if (!r.ok) return null;
+        const j = (await r.json()) as { iceServers?: Ice[] };
+        return j.iceServers?.length ? j.iceServers : null;
+      } catch {
+        return null; // PeerJS's built-in defaults (incl. its public relay) are used instead
+      }
+    })();
+    // credentials expire: fetch fresh ones for the next game
+    icePromise.then(() => setTimeout(() => (icePromise = null), 6 * 3600 * 1000));
+  }
+  return icePromise;
+}
+
+async function peerOptions() {
+  const host = process.env.NEXT_PUBLIC_PEER_HOST;
+  const ice = await iceServers();
+  // ?relay in the URL forces everything through the TURN relay: a quick way to check it works
+  const relayOnly = typeof location !== "undefined" && location.search.includes("relay");
+  const base = {
+    debug: 0,
+    ...(ice ? { config: { iceServers: ice, iceCandidatePoolSize: 2, ...(relayOnly ? { iceTransportPolicy: "relay" as const } : {}) } } : {}),
+  };
   if (!host) return base;
   return {
     ...base,
@@ -46,8 +76,9 @@ function peerOptions() {
 
 async function newPeer(id?: string): Promise<PeerT> {
   const { Peer } = await import("peerjs");
+  const opts = await peerOptions();
   return new Promise((resolve, reject) => {
-    const peer = id ? new Peer(id, peerOptions()) : new Peer(peerOptions());
+    const peer = id ? new Peer(id, opts) : new Peer(opts);
     const timer = setTimeout(() => {
       peer.destroy();
       reject(new Error("Couldn't reach the matchmaking server. Check your internet."));
