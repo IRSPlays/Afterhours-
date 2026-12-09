@@ -16,21 +16,19 @@ The camera, GPS and compass only work over **HTTPS**, so deploy it before playin
 1. Push this folder to a GitHub repository.
 2. Go to vercel.com, choose **Add New → Project**, import the repo, and deploy (no settings needed).
 3. Open the Vercel URL on every phone.
-   In the lobby, pick a **movement** mode:
-   - **AR** (default, best): each player taps **START AR TRACKING** (Android Chrome with Google Play Services for AR),
-     which uses real camera tracking, accurate to centimetres. Phones without AR tap **USE STEP TRACKING** instead.
-     AR and step phones can play in the same game.
-   - **STEPS**: step counter + gyroscope, for any phone. If you move too far or not far enough, set MENU → STRIDE.
-   - Every phone **calibrates** at the start: stand on the same centre spot, aim the crosshair at the same landmark, tap CALIBRATE.
-     Take turns. If positions drift, regroup and use MENU → RE-CALIBRATE.
-   - **GPS**: big outdoor parks only (60 m+), because GPS is only accurate to ±5–10 m.
-   - **JOYSTICK**: testing on a computer.
-
+   Movement is **step tracking** (step counter + gyroscope), which works on any phone and needs no GPS:
+   - In the lobby, every player sets their **height** (it sets step length) and does the **10-step test**: walk 10 steps and the
+     counter should go up by about 10. If it doesn't, pick SENSITIVE (too few) or STRICT (counting while still).
+   - Everyone **calibrates together**: stand on the same start spot (side by side is fine), aim the crosshair at the same
+     landmark, tap CALIBRATE. Whenever you pass the start spot again, tap **⌖ AT START** to wipe out any drift.
+   - After mapping, a path filter keeps each player on the paths that were walked and learns the gyro's drift,
+     so positions stay within about a metre instead of drifting several metres.
+   - **TEST ON A COMPUTER** (joystick) is for trying it without walking.
    - **LAYOUT → MAP BY WALKING** (default, for indoor play centres with tables, play structures and uneven floors):
      after calibrating, everyone walks the paths they're allowed to use while the lights stay on and nothing hunts.
      The radar shows the mapped spots. When there are enough, the host taps **DONE · OPEN THE PARK**.
      Coins, rooms, booths and the Party Guests' routes are then placed **only on spots someone walked**,
-     at the height they were walked (ramps, steps, raised platforms in AR mode). Nothing spawns inside a table or a ball pit.
+     Nothing spawns inside a table or a ball pit.
    - **LAYOUT → OPEN AREA**: an empty field. Things are scattered in a circle of the chosen radius.
 
     One person taps **HOST A GAME** and reads out the 4-letter code. Everyone else taps **JOIN A GAME**.
@@ -39,7 +37,7 @@ Multiplayer is peer-to-peer (WebRTC). The free PeerJS cloud server introduces th
 To self-host matchmaking, run `npx peerjs --port 9000` somewhere, then set `NEXT_PUBLIC_PEER_HOST`, `NEXT_PUBLIC_PEER_PORT`,
 `NEXT_PUBLIC_PEER_SECURE` before building.
 
-To try it on a computer, run `npm install && npm run dev`, then choose PLAY ALONE → JOYSTICK (TEST).
+To try it on a computer, run `npm install && npm run dev`, then choose PLAY ALONE → TEST ON A COMPUTER.
 Move with WASD, turn with the arrow keys or by dragging, and press F for the flashlight.
 
 ## How it works
@@ -49,7 +47,8 @@ Move with WASD, turn with the arrow keys or by dragging, and press F for the fla
 | Game rules: phases, monsters, pickups, rooms, tickets (host only) | `lib/sim.ts` |
 | Random park layout: coin trails, rooms, booths | `lib/world.ts` |
 | Peer-to-peer networking | `lib/net.ts`, `lib/session.ts` |
-| Camera, torch, GPS, compass | `lib/sensors.ts` |
+| Camera, torch, compass, gyro, step detector | `lib/sensors.ts` |
+| Path-matching filter for step tracking | `lib/pdr.ts` |
 | "Fake AR": drawing things over the camera by bearing and distance | `lib/render.ts` |
 | Synthesised audio: hum, music box, heartbeat, stingers | `lib/audio.ts` |
 | Screens | `components/` |

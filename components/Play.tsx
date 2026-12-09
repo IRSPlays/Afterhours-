@@ -90,6 +90,35 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
   const tickRef = useRef<(ms: number) => void>(() => {});
   const fovZoom = useRef(1);
 
+  // Keep the screen on: you walk without touching it, and a locked phone stops sending its position
+  // (a locked HOST phone freezes the game for everyone). The lock is dropped when the tab is hidden,
+  // so ask again whenever we come back.
+  useEffect(() => {
+    type WL = { release: () => Promise<void> };
+    const nav = navigator as Navigator & { wakeLock?: { request: (t: "screen") => Promise<WL> } };
+    let lock: WL | null = null;
+    let dead = false;
+    const ask = () => {
+      if (dead || document.visibilityState !== "visible" || !nav.wakeLock) return;
+      nav.wakeLock
+        .request("screen")
+        .then((l) => {
+          if (dead) l.release().catch(() => {});
+          else lock = l;
+        })
+        .catch(() => {});
+    };
+    ask();
+    document.addEventListener("visibilitychange", ask);
+    addEventListener("pointerdown", ask, { once: true }); // some browsers want a tap first
+    return () => {
+      dead = true;
+      document.removeEventListener("visibilitychange", ask);
+      removeEventListener("pointerdown", ask);
+      lock?.release().catch(() => {});
+    };
+  }, []);
+
   useEffect(() => {
     if (session.move === "ar") xrSupported().then((ok) => setXrState(ok ? "off" : "nosupport"));
   }, [session]);
