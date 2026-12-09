@@ -45,6 +45,8 @@ export class Sensors {
   cameraLagMs = 70;
   pitch = 0; // degrees above horizon the camera is looking
   compass = false;
+  /** Some phone browsers report turning the wrong way round; this mirrors it back (set by the turn test). */
+  flipTurn = false;
   private hasAbsolute = false;
 
   // Pedometer: steps from the accelerometer, for small areas where GPS is useless.
@@ -229,12 +231,13 @@ export class Sensors {
       // Relative (gyro) orientation: Android "deviceorientation" and iOS alpha are both relative.
       if (!ev.absolute && ev.alpha !== null && ev.beta !== null) {
         const orient = (screen.orientation?.angle ?? 0) as number;
-        const g = compassFromEuler(ev.alpha ?? 0, ev.beta ?? 90, ev.gamma ?? 0);
+        const al = this.flipTurn ? (360 - (ev.alpha ?? 0)) % 360 : ev.alpha ?? 0;
+        const g = compassFromEuler(al, ev.beta ?? 90, ev.gamma ?? 0);
         if (!Number.isFinite(g)) return; // phone lying exactly flat: no camera direction
         this.rawGyro = (g + orient + 360) % 360;
         if (!this.gyro) this.gyroHeading = this.rawGyro;
         this.gyro = true;
-        this.hist.push({ t: performance.now(), a: ev.alpha ?? 0, b: ev.beta ?? 90, g: ev.gamma ?? 0 });
+        this.hist.push({ t: performance.now(), a: al, b: ev.beta ?? 90, g: ev.gamma ?? 0 });
         if (this.hist.length > 40) this.hist.shift();
         if (this.compass) {
           const target = (this.rawGyro - this.rawHeading + 360) % 360;
@@ -258,13 +261,19 @@ export class Sensors {
       h = e.webkitCompassHeading; // iOS gives true-ish heading of the device's top; good enough upright
       // when held upright iOS reports the heading the back camera faces
     } else {
-      h = compassFromEuler(e.alpha ?? 0, beta, gamma);
+      h = compassFromEuler(this.flipTurn ? (360 - (e.alpha ?? 0)) % 360 : e.alpha ?? 0, beta, gamma);
     }
     if (!Number.isFinite(h)) return;
     const orient = (screen.orientation?.angle ?? 0) as number;
     this.rawHeading = (h + orient + 360) % 360;
     this.pitch = clamp(beta - 90, -60, 60);
     this.compass = true;
+  }
+
+  setFlipTurn(on: boolean) {
+    this.flipTurn = on;
+    this.hist = [];
+    this.gyro = false; // next event snaps the heading instead of sweeping round
   }
 
   /** Call every frame for smooth compass. */

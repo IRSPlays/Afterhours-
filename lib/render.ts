@@ -848,7 +848,8 @@ function drawRadar(v: View) {
   const ox = 0 - v.me.x, oy = 0 - v.me.y;
   const toScreen = (wx: number, wy: number) => {
     const dx = wx - v.me.x, dy = wy - v.me.y;
-    const a = (-v.heading * Math.PI) / 180;
+    // rotate the world by +heading so whatever you face ends up straight up on the radar
+    const a = (v.heading * Math.PI) / 180;
     const rx = dx * Math.cos(a) - dy * Math.sin(a);
     const ry = dx * Math.sin(a) + dy * Math.cos(a);
     return { x: (rx / range) * R, y: (-ry / range) * R };

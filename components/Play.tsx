@@ -64,6 +64,53 @@ function camClock(t: number) {
 
 let uid = 0;
 
+/** Turn test: shows which way the phone thinks you turned, with a FLIP for browsers that get it backwards. */
+function TurnTest({ sensors, onFlip }: { sensors: Sensors; onFlip: () => void }) {
+  const ref = useRef<number | null>(null);
+  const [d, setD] = useState(0);
+  const [, force] = useState(0);
+  useEffect(() => {
+    const iv = setInterval(() => {
+      if (!sensors.gyro) return force((n) => n + 1);
+      if (ref.current === null) ref.current = sensors.gyroHeading;
+      setD(angleDiff(ref.current, sensors.gyroHeading));
+    }, 120);
+    return () => clearInterval(iv);
+  }, [sensors]);
+  const big = Math.abs(d) >= 15;
+  return (
+    <div className="turn-test">
+      <div className="kicker">TURN TEST · TURN SLOWLY TO YOUR RIGHT</div>
+      <div className={`turn-read ${big ? (d > 0 ? "right" : "left") : ""}`}>
+        {!sensors.gyro ? "WAITING FOR GYRO…" : !big ? "· STRAIGHT ·" : d > 0 ? `RIGHT ${Math.round(d)}° →` : `← LEFT ${Math.round(-d)}°`}
+      </div>
+      <div className="turn-row">
+        <button
+          className="btn"
+          onClick={() => {
+            ref.current = null;
+            setD(0);
+          }}
+        >
+          RESET
+        </button>
+        <button
+          className="btn"
+          onClick={() => {
+            sensors.setFlipTurn(!sensors.flipTurn);
+            localStorage.setItem("ah-flip", sensors.flipTurn ? "1" : "0");
+            ref.current = null;
+            setD(0);
+            onFlip();
+          }}
+        >
+          SAYS LEFT? FLIP <small>{sensors.flipTurn ? "FLIPPED" : "NORMAL"}</small>
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function Play({ session, sensors, sound, onExit }: { session: Session; sensors: Sensors; sound: Sound; onExit: () => void }) {
   const root = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
@@ -1145,6 +1192,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
               tap <b>⌖ AT START</b> to wipe out any drift.
             </p>
             {xrError && <p className="err">{xrError}</p>}
+            {session.move === "steps" && !session.simulated && <TurnTest sensors={sensors} onFlip={() => sound.click()} />}
             {(xrState === "checking" || xrState === "off" || xrState === "nosupport") && (
               <>
                 <button className="btn primary" disabled={xrState !== "off"} onClick={startAR}>

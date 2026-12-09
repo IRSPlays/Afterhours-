@@ -71,6 +71,7 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
       sensors.height = h;
       setHeight(h);
     }
+    if (localStorage.getItem("ah-flip") === "1") sensors.setFlipTurn(true);
     const k = Number(localStorage.getItem("ah-sens"));
     if (k >= 0.5 && k <= 2) {
       sensors.stepSensitivity = k;
