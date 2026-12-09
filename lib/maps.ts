@@ -1,7 +1,7 @@
 // Walked maps saved on the host's phone, so the same playground doesn't have to be walked every game.
 // Positions are relative to the calibration spot and landmark, so a map only fits when everyone
 // calibrates on the same spot, aiming at the same landmark, as when it was walked.
-import type { Crumb } from "./types";
+import type { Crumb, Wall } from "./types";
 
 export interface SavedMap {
   id: string;
@@ -9,6 +9,8 @@ export interface SavedMap {
   /** where to stand and what to aim at when calibrating ("blue mat, facing the slide") */
   spot: string;
   crumbs: Crumb[];
+  /** walls marked while walking it */
+  walls?: Wall[];
   created: number;
   updated: number;
   plays: number;
@@ -47,7 +49,7 @@ export function defaultMapName() {
 }
 
 /** Save a newly walked map (or re-walk an old one when `id` is given). Returns the map, or null if storage failed. */
-export function saveMap(name: string, spot: string, crumbs: Crumb[], id?: string): SavedMap | null {
+export function saveMap(name: string, spot: string, crumbs: Crumb[], walls: Wall[], id?: string): SavedMap | null {
   const maps = read();
   const now = Date.now();
   const old = id ? maps.find((m) => m.id === id) : undefined;
@@ -56,6 +58,7 @@ export function saveMap(name: string, spot: string, crumbs: Crumb[], id?: string
     name: cleanName(name) || defaultMapName(),
     spot: spot.trim().slice(0, 60),
     crumbs: crumbs.map((c) => [c[0], c[1], c[2]] as Crumb),
+    walls: walls.map((w) => [w[0], w[1], w[2], w[3]] as Wall),
     created: old?.created ?? now,
     updated: now,
     plays: (old?.plays ?? 0) + 1,

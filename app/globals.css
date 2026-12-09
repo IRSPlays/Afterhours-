@@ -976,3 +976,8 @@ canvas.gl { display: none; }
 .panel .btn.rewalk { font-size: 20px; padding: 8px 12px; min-height: 0; }
 .panel .mapedit input + label { margin-top: 4px; }
 .calib-map { font-family: var(--type); font-size: 13px; color: #2a1d10; background: rgba(255,214,120,0.5); padding: 6px 8px; border: 1.5px dashed #2a1d10; }
+
+/* ---- marking walls while mapping ---- */
+.wall-mark { display: grid; gap: 6px; margin: 4px 0 6px; padding-top: 6px; border-top: 1px dashed rgba(60,40,20,0.4); }
+.wall-btns { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.wall-btns .btn { margin: 0; }

@@ -4,7 +4,7 @@ import {
   LIVES, PACES, PICK_R, PLAYER_COLORS, POP_RESPAWN, POP_TIME, REVIVE_COST, REVIVE_R, ROOM_MAX, ROOM_R, type Settings,
 } from "./config";
 import { angleDiff, bearing, dist, moveToward, type Vec } from "./geo";
-import type { ActionKind, Crumb, EventKind, GameEvent, GameState, LobbyPlayer, Monster, Player } from "./types";
+import type { ActionKind, Crumb, Wall, EventKind, GameEvent, GameState, LobbyPlayer, Monster, Player } from "./types";
 import { crumbSpot, edgeSpot, generateFromCrumbs, generateWorld, makeMonsters, nearestZ, randomCrumb } from "./world";
 import { scaleOf } from "./config";
 
@@ -22,7 +22,7 @@ export function newPlayer(lp: LobbyPlayer): Player {
 }
 
 /** `saved`: a map walked in an earlier game; the park opens straight away on it. */
-export function createGame(settings: Settings, lobby: LobbyPlayer[], saved?: Crumb[]): GameState {
+export function createGame(settings: Settings, lobby: LobbyPlayer[], saved?: Crumb[], walls?: Wall[]): GameState {
   const seed = Math.floor(Math.random() * 1e9);
   const mapped = settings.layout === "map";
   const world = mapped ? { items: [], rooms: [], booths: [] } : generateWorld(settings, seed);
@@ -32,7 +32,7 @@ export function createGame(settings: Settings, lobby: LobbyPlayer[], saved?: Cru
   const s: GameState = {
     seed, settings: { ...settings }, t: 0, phase: mapped ? "mapping" : "lights", phaseStart: 0, phaseEnd: mapped ? 1e9 : rnd(...pace.firstLight),
     blackouts: 0, coins: 0, tickets: 0, escape: 0, players,
-    monsters: makeMonsters(settings.monsters), ...world, exit: null, decoys: [], events: [], seq: 0, crumbs: [],
+    monsters: makeMonsters(settings.monsters), ...world, exit: null, decoys: [], events: [], seq: 0, crumbs: [], walls: mapped && walls ? walls.slice(0, MAX_WALLS) : [],
   };
   if (mapped && saved && saved.length >= MIN_CRUMBS) {
     s.crumbs = saved.slice(0, MAX_CRUMBS).map((c) => [c[0], c[1], c[2] ?? 0] as Crumb);
@@ -53,6 +53,7 @@ function spot(s: GameState, avoid: Vec[], rFrac = 1, minR = 0.75) {
 }
 
 export const MAX_CRUMBS = 320;
+export const MAX_WALLS = 60;
 
 /** While mapping, drop a crumb wherever anyone walks somewhere new. */
 function recordCrumbs(s: GameState) {
@@ -410,6 +411,19 @@ const PRIZES = [
 export function applyAction(s: GameState, pid: string, a: ActionKind, id?: string) {
   const p = s.players[pid];
   if (!p || p.down || s.phase === "won" || s.phase === "lost") return;
+  if (a === "wall" || a === "unwall") {
+    if (s.phase !== "mapping") return;
+    if (a === "unwall") {
+      s.walls.pop();
+      return emit(s, "wall", { pid, n: s.walls.length });
+    }
+    const v = (id ?? "").split(",").map(Number);
+    if (v.length !== 4 || !v.every(Number.isFinite)) return;
+    if (Math.hypot(v[2] - v[0], v[3] - v[1]) < 0.5) return emit(s, "deny", { pid, text: "WALK ALONG THE WALL FIRST" });
+    if (s.walls.length >= MAX_WALLS) return emit(s, "deny", { pid, text: "TOO MANY WALLS" });
+    s.walls.push(v.map((k) => Math.round(k * 100) / 100) as Wall);
+    return emit(s, "wall", { pid, n: s.walls.length });
+  }
   if (a === "finishmap") {
     if (s.phase !== "mapping") return;
     if (s.crumbs.length < MIN_CRUMBS) return emit(s, "deny", { pid, text: `WALK MORE · ${s.crumbs.length}/${MIN_CRUMBS} SPOTS` });

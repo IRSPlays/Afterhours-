@@ -113,7 +113,7 @@ function MapPicker({ session, onPick }: { session: Session; onPick: () => void }
             <button className="pick" onClick={() => apply({ mode: "saved", id: m.id, name: m.name, spot: m.spot })}>
               <b>{m.name}</b>
               <small>
-                {m.crumbs.length} SPOTS · {ago(m.updated)} · PLAYED {m.plays}×
+                {m.crumbs.length} SPOTS{m.walls?.length ? ` · ${m.walls.length} WALLS` : ""} · {ago(m.updated)} · PLAYED {m.plays}×
               </small>
             </button>
             <button className="bin" aria-label={`Delete ${m.name}`} onClick={() => bin(m)}>
