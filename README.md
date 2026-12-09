@@ -66,7 +66,9 @@ Move with WASD, turn with the arrow keys or by dragging, and press F for the fla
 | Camera, torch, compass, gyro, step detector | `lib/sensors.ts` |
 | Path-matching filter for step tracking | `lib/pdr.ts` |
 | "Fake AR": drawing things over the camera by bearing and distance | `lib/render.ts` |
-| Sound: real CC0 recordings (music, ambience, effects) mixed with WebAudio | `lib/audio.ts`, `public/sfx/` ([credits](public/sfx/CREDITS.md)) |
+| Sound: real CC0 recordings (music, ambience, effects) mixed with WebAudio, plus menu ambience (room tone, wind, a distant slowed-down ride, rare sounds) and UI sounds (typewriter, REC beep, VHS tape, paper) | `lib/audio.ts`, `public/sfx/` ([credits](public/sfx/CREDITS.md)) |
+| Look: CC0 textures (stained wallpaper, carpet, paper memos), camcorder overlay (film scratches, lens smudge, scanlines, colour fringing that grows as a guest gets close, tracking glitches) | `app/globals.css`, `public/tex/` ([credits](public/tex/CREDITS.md)) |
+| Party popper art (Twemoji, CC-BY 4.0) | `public/art/` ([credits](public/art/CREDITS.md)) |
 | Screens | `components/` |
 
 Tuning values (battery length, monster speed, catch range…) are in `lib/config.ts`.

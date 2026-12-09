@@ -33,3 +33,11 @@ Credit isn't required, but thank you to these creators. Files were trimmed, conv
 | `win.mp3` | escaped | [You've succeeded (game jingle)](https://freesound.org/s/626259/) | Rolly-SFX |
 | `deny.mp3` | denied | [Incorrect Buzzer](https://freesound.org/s/700641/) | Producing_RayLite |
 | `click.mp3` | UI click | [SFX UI Button Click](https://freesound.org/s/253168/) | suntemple |
+| `lobbyamb.mp3` | menu ambience (room tone) | [abandoned building ext [smoketown]](https://freesound.org/s/686762/) | cyntrix |
+| `wind.mp3` | menu + night wind | [howling_wind.wav](https://freesound.org/s/185070/) | juryduty |
+| `type.mp3` | typing your name | [typewriter.wav](https://freesound.org/s/160678/) | BMacZero |
+| `recbeep.mp3` | REC beep (sensors / start) | [FX_Camcorder Sony TG3 Switch on.wav](https://freesound.org/s/209685/) | maisonsonique |
+| `tape.mp3` | first tap: tape into the deck | [59_VHS_casette_in.wav](https://freesound.org/s/216766/) | PanZen |
+| `paper.mp3` | opening the survival notes | [rustling paper.wav](https://freesound.org/s/181774/) | keweldog |
+| `slam.mp3` | a distant door, now and then | [stairwell door-panic bar and slam.wav](https://freesound.org/s/341176/) | klangfabrik |
+| `distlaugh.mp3` | far-off laughter | [creepy distant laughter.mp3](https://freesound.org/s/241523/) | Reitanna |

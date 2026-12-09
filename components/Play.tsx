@@ -117,8 +117,15 @@ function TurnTest({ sensors, onFlip }: { sensors: Sensors; onFlip: () => void })
   );
 }
 
+/** A party popper (Twemoji art, CC-BY 4.0: see public/art/CREDITS.md). */
+export function PopperIcon() {
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src="/art/popper.svg" alt="" aria-hidden="true" />;
+}
+
 export default function Play({ session, sensors, sound, onExit }: { session: Session; sensors: Sensors; sound: Sound; onExit: () => void }) {
   const root = useRef<HTMLDivElement>(null);
+  const glitchRef = useRef({ until: 0 });
   const video = useRef<HTMLVideoElement>(null);
   const bg = useRef<HTMLCanvasElement>(null);
   const fx = useRef<HTMLCanvasElement>(null);
@@ -535,6 +542,15 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
         css("--beam", `${Math.round(beam / 4) * 4}px`);
         css("--danger", danger.toFixed(1));
         css("--static", perf.low ? "0" : (danger * 0.35 + (s.phase === "flicker" ? Math.random() * 0.15 : 0)).toFixed(2));
+        // tracking glitch: a band tears across the tape now and then (more often in the dark / when close)
+        const gNow = performance.now();
+        if (!perf.low && gNow > glitchRef.current.until + 400 && Math.random() < (dark ? 0.006 : 0.0015) + danger * 0.02) {
+          glitchRef.current.until = gNow + 90 + Math.random() * 220;
+          css("--gy", `${Math.round(Math.random() * 90)}%`);
+          css("--gh", `${Math.round(8 + Math.random() * 40)}px`);
+          css("--gx", `${Math.round((Math.random() - 0.5) * 30)}px`);
+        }
+        css("--glitch", gNow < glitchRef.current.until ? "1" : "0");
         el.classList.toggle("phase-dark", dark);
         el.classList.toggle("phase-flicker", s.phase === "flicker");
         el.classList.toggle("flash-on", flashOn);
@@ -834,6 +850,17 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       <canvas ref={fx} className="fx" />
       <div className="danger" />
       <div className="static-layer grain-img" />
+      <div className="cam cam-smudge" />
+      <div className="cam cam-scratch" />
+      <div className="cam cam-fringe" />
+      <div className="cam cam-glitch" />
+      <div className="cam cam-vhs" />
+      <div className="cam cam-frame">
+        <i />
+        <i />
+        <i />
+        <i />
+      </div>
 
       {hud && (
         <div className="hud">
@@ -964,7 +991,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           )}
 
           <button className="popper-btn" disabled={hud.poppers <= 0 || hud.down} onClick={() => session.act("popper")}>
-            🎉 POPPER ×{hud.poppers}
+            <PopperIcon /> POPPER ×{hud.poppers}
           </button>
 
           <button

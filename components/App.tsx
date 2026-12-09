@@ -46,6 +46,20 @@ export default function App() {
     setScreen("lobby");
   };
 
+  // menus have their own ambience; browsers only allow audio after a tap, so it starts on the first one
+  useEffect(() => {
+    if (screen === "play") return;
+    if (sound.ctx) sound.lobby();
+    const first = () => {
+      const fresh = !sound.ctx;
+      sound.init();
+      sound.lobby();
+      if (fresh) sound.tape();
+    };
+    window.addEventListener("pointerdown", first, { once: true });
+    return () => window.removeEventListener("pointerdown", first);
+  }, [screen, sound]);
+
   const exitToTitle = () => {
     session?.destroy();
     setSession(null);
@@ -58,8 +72,8 @@ export default function App() {
 
   return (
     <>
-      {screen === "title" && <Title name={name} setName={setName} onGo={go} onHowTo={() => { sound.init(); sound.click(); setScreen("howto"); }} />}
-      {screen === "howto" && <HowTo onBack={() => setScreen("title")} />}
+      {screen === "title" && <Title name={name} setName={setName} onGo={go} onHowTo={() => { sound.init(); sound.paper(); setScreen("howto"); }} onKey={() => sound.key()} />}
+      {screen === "howto" && <HowTo onBack={() => { sound.paper(); setScreen("title"); }} />}
       {screen === "lobby" && (
         <Lobby
           mode={mode}

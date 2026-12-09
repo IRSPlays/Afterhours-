@@ -138,14 +138,14 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
   };
 
   const enable = async () => {
-    sound.click();
+    sound.rec();
     await enableSensors(sensors, sound, video.current);
     setEnabled(true);
   };
 
   const start = () => {
     if (!session) return;
-    sound.click();
+    sound.rec();
     const origin = move === "gps" ? { lat: sensors.lat, lon: sensors.lon } : null;
     started.current = true;
     session.start(origin, move);

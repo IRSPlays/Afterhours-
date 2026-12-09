@@ -42,7 +42,7 @@ function PeekingGuest() {
   return <canvas ref={ref} className="title-canvas" style={{ width: "100%", height: "100%" }} />;
 }
 
-export default function Title(props: { name: string; setName: (s: string) => void; onGo: (m: LobbyMode) => void; onHowTo: () => void }) {
+export default function Title(props: { name: string; setName: (s: string) => void; onGo: (m: LobbyMode) => void; onHowTo: () => void; onKey?: () => void }) {
   return (
     <>
       <div className="wallpaper" />
@@ -63,7 +63,10 @@ export default function Title(props: { name: string; setName: (s: string) => voi
         <div className="menu">
           <div className="field">
             <label htmlFor="nm">YOUR NAME</label>
-            <input id="nm" maxLength={12} value={props.name} placeholder="GUEST" onChange={(e) => props.setName(e.target.value.toUpperCase())} />
+            <input id="nm" maxLength={12} value={props.name} placeholder="GUEST" onChange={(e) => {
+                props.onKey?.();
+                props.setName(e.target.value.toUpperCase());
+              }} />
           </div>
           <button className="btn primary" onClick={() => props.onGo("host")}>
             HOST A GAME <small>2–4 PHONES</small>

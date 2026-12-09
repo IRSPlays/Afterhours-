@@ -59,15 +59,22 @@ input { font: inherit; }
 .wallpaper {
   position: fixed; inset: 0; z-index: 0;
   background:
-    radial-gradient(ellipse at 50% 0%, rgba(255,240,170,0.35), transparent 60%),
-    repeating-linear-gradient(90deg, rgba(0,0,0,0.0) 0 22px, rgba(0,0,0,0.07) 22px 24px),
-    repeating-linear-gradient(0deg, rgba(255,255,255,0.03) 0 3px, rgba(0,0,0,0.03) 3px 6px),
-    linear-gradient(#7d6d33, #3d341a 70%, #1a150b);
+    radial-gradient(ellipse at 50% -10%, rgba(255,240,190,0.28), transparent 55%),
+    linear-gradient(rgba(40,30,10,0.2), rgba(10,8,4,0.5) 62%, transparent 62.2%),
+    url("/tex/wallpaper.jpg") center top / 520px auto repeat-x,
+    #2a2214;
   animation: fluoro 7s infinite;
+}
+/* the stained carpet the guests walk on, and dust and grime in front of everything */
+.wallpaper::before {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 38%;
+  background: linear-gradient(rgba(0,0,0,0.75), rgba(0,0,0,0.25) 30%, rgba(0,0,0,0.6)), url("/tex/carpet.jpg") center / 340px auto;
+  box-shadow: 0 -18px 30px rgba(0,0,0,0.7);
 }
 .wallpaper::after {
   content: ""; position: absolute; inset: 0;
-  background: radial-gradient(circle at 50% 120%, rgba(0,0,0,0.9), transparent 70%);
+  background: radial-gradient(circle at 50% 120%, rgba(0,0,0,0.85), transparent 70%), url("/tex/grime.jpg") center / cover;
+  background-blend-mode: normal, multiply; mix-blend-mode: multiply; opacity: 0.55;
 }
 @keyframes fluoro {
   0%, 100% { filter: brightness(1); } 41% { filter: brightness(1); } 42% { filter: brightness(0.45); } 43% { filter: brightness(1.05); }
@@ -144,7 +151,9 @@ input { font: inherit; }
 .field input:focus { border-color: var(--wall); box-shadow: 0 0 0 3px rgba(201, 180, 88, 0.2); }
 
 .panel {
-  width: min(420px, 100%); background: rgba(8, 7, 5, 0.82); border: 1px solid rgba(242, 233, 201, 0.18);
+  width: min(420px, 100%); border: 1px solid rgba(242, 233, 201, 0.18);
+  background: linear-gradient(rgba(10, 8, 5, 0.86), rgba(6, 5, 3, 0.92)), url("/tex/paper.jpg") center / cover;
+  box-shadow: 0 18px 40px rgba(0,0,0,0.65), inset 0 0 40px rgba(0,0,0,0.6);
   padding: 18px; display: grid; gap: 16px; backdrop-filter: blur(6px);
 }
 .panel h2 { font-family: var(--display); font-size: 34px; letter-spacing: 0.05em; line-height: 1; }
@@ -186,8 +195,9 @@ input { font: inherit; }
 
 .howto { width: min(460px, 100%); display: grid; gap: 14px; }
 .memo {
-  position: relative; padding: 18px 18px 18px 22px; color: #2a2414; background: #e9dfc0;
-  background-image: repeating-linear-gradient(0deg, transparent 0 25px, rgba(60, 90, 160, 0.18) 25px 26px);
+  position: relative; padding: 18px 18px 18px 22px; color: #2a2414; background-color: #e9dfc0;
+  background-image: repeating-linear-gradient(0deg, transparent 0 25px, rgba(60, 90, 160, 0.18) 25px 26px), radial-gradient(ellipse at 70% 80%, rgba(120,80,30,0.25), transparent 40%), url("/tex/paper.jpg");
+  background-size: auto, auto, cover; background-blend-mode: multiply;
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.6); transform: rotate(var(--r, -0.6deg)); animation: memoIn 0.5s ease-out both;
 }
 .memo::before { content: ""; position: absolute; top: -8px; left: 50%; width: 70px; height: 18px; transform: translateX(-50%) rotate(-2deg); background: rgba(240, 230, 170, 0.75); }
@@ -434,8 +444,52 @@ canvas.fx { position: absolute; inset: 0; width: 100%; height: 100%; }
 .ok-text { color: var(--ok) !important; }
 .tiny { font-family: var(--hud); font-size: 16px; color: var(--dim); letter-spacing: 0.08em; text-align: center; }
 
+/* ============================================================ camcorder (play view) */
+.cam { position: absolute; inset: 0; pointer-events: none; }
+.cam-scratch {
+  background: url("/tex/scratches.jpg") center / cover; mix-blend-mode: screen; opacity: 0.16;
+  animation: scratchJump 0.42s steps(1) infinite;
+}
+@keyframes scratchJump {
+  0% { background-position: 0 0; } 25% { background-position: 37% 12%; transform: scaleX(-1); }
+  50% { background-position: 71% 55%; transform: none; } 75% { background-position: 14% 83%; transform: scaleY(-1); }
+}
+.cam-smudge { background: url("/tex/smudge.jpg") center / cover; mix-blend-mode: screen; opacity: 0.09; transition: opacity 0.3s; }
+.play.phase-dark.flash-on .cam-smudge { opacity: 0.22; }
+.cam-vhs {
+  background:
+    repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0 2px, rgba(0,0,0,0.22) 2px 3px),
+    radial-gradient(ellipse at center, rgba(0,0,0,0) 50%, rgba(0,0,0,0.7) 100%);
+}
+/* colour fringing: grows as a guest gets closer */
+.cam-fringe {
+  opacity: calc(0.15 + var(--danger, 0) * 0.85); mix-blend-mode: screen;
+  background:
+    radial-gradient(ellipse at calc(50% - 6px * (1 + var(--danger, 0) * 3)) 50%, transparent 62%, rgba(255, 0, 60, 0.35) 100%),
+    radial-gradient(ellipse at calc(50% + 6px * (1 + var(--danger, 0) * 3)) 50%, transparent 62%, rgba(0, 220, 255, 0.3) 100%);
+}
+/* a tracking-error band that tears across the tape now and then */
+.cam-glitch {
+  left: 0; right: 0; top: var(--gy, 40%); bottom: auto; height: var(--gh, 18px); opacity: var(--glitch, 0);
+  background: repeating-linear-gradient(90deg, rgba(255,255,255,0.5) 0 3px, rgba(0,0,0,0.6) 3px 7px, rgba(255,0,80,0.35) 7px 9px);
+  mix-blend-mode: difference; transform: translateX(var(--gx, 0px));
+  backdrop-filter: hue-rotate(90deg) saturate(3) blur(1px);
+}
+.cam-frame { inset: calc(10px + var(--safe-t)) 10px calc(10px + var(--safe-b)); }
+.cam-frame i { position: absolute; width: 26px; height: 26px; border: 2px solid rgba(242,233,201,0.55); }
+.cam-frame i:nth-child(1) { left: 0; top: 0; border-right: 0; border-bottom: 0; }
+.cam-frame i:nth-child(2) { right: 0; top: 0; border-left: 0; border-bottom: 0; }
+.cam-frame i:nth-child(3) { left: 0; bottom: 0; border-right: 0; border-top: 0; }
+.cam-frame i:nth-child(4) { right: 0; bottom: 0; border-left: 0; border-top: 0; }
+.play.phase-dark .cam-frame i { border-color: rgba(242,233,201,0.25); }
+
+/* popper button art */
+.popper-btn { display: flex; align-items: center; gap: 6px; }
+.popper-btn img { width: 30px; height: 30px; flex: none; filter: drop-shadow(0 0 6px rgba(255,79,163,0.6)); }
+
 /* ============================================================ LOW graphics (slow phones) */
-.lowfx .grain, .lowfx .scanlines, .lowfx .static-layer { display: none; }
+.lowfx .grain, .lowfx .scanlines, .lowfx .static-layer, .lowfx .cam-scratch, .lowfx .cam-fringe, .lowfx .cam-glitch { display: none; }
+.lowfx .wallpaper::after { display: none; }
 .lowfx .play video, .lowfx .play.phase-dark video, .lowfx .play.phase-flicker video { filter: none !important; animation: none !important; transition: none; }
 .lowfx .play.phase-dark .dark-layer { transition: none; }
 .lowfx .beam-tint { display: none; }

@@ -8,9 +8,10 @@ import type { Phase } from "./types";
 const SHOTS = [
   "click", "coin", "battery", "ticket", "unlock", "deny", "pop", "popper", "zap", "blackout", "lightson", "strings",
   "dissonant", "heartbeat", "giggle", "reversedlaugh", "whisper", "childwhisper", "jumpscare", "growl", "footsteps", "win",
+  "type", "recbeep", "tape", "paper", "slam", "distlaugh",
 ] as const;
 type Shot = (typeof SHOTS)[number];
-const LOOPS = ["carnival", "hum", "flicker", "drone", "chase", "musicbox"] as const;
+const LOOPS = ["carnival", "hum", "flicker", "drone", "chase", "musicbox", "lobbyamb", "wind"] as const;
 type LoopName = (typeof LOOPS)[number];
 
 interface Loop {
@@ -33,6 +34,8 @@ export class Sound {
   private nextAmb = 0;
   private phase: Phase | null = null;
   private note = 0;
+  private lobbyTimer: ReturnType<typeof setInterval> | null = null;
+  private nextLobby = 0;
   speech = true;
 
   init() {
@@ -97,7 +100,7 @@ export class Sound {
       out.connect(this.master);
       if (name === "musicbox" || name === "drone" || name === "carnival") {
         const send = ctx.createGain();
-        send.gain.value = name === "carnival" ? 0.35 : 0.5;
+        send.gain.value = name === "carnival" ? 0.6 : 0.5;
         gain.connect(send).connect(this.verbIn);
       }
       el.play().catch(() => {});
@@ -160,6 +163,7 @@ export class Sound {
    */
   update(phase: Phase, danger: number) {
     if (!this.ctx) return;
+    if (this.lobbyTimer) this.stopLobby();
     const carnival = this.loops.get("carnival");
     if (phase !== this.phase) {
       // a new phase: reset the warped carnival speed
@@ -173,6 +177,8 @@ export class Sound {
     this.loop("carnival", over ? 0 : phase === "mapping" ? 0.12 : phase === "lights" ? 0.3 : phase === "flicker" ? 0.32 : 0, 1.2);
     this.loop("flicker", phase === "flicker" ? 0.35 : 0, 0.3);
     this.loop("drone", dark ? 0.45 + danger * 0.25 : 0, 2);
+    // the base layer under everything at night: wind moving through the empty hall
+    this.loop("wind", dark ? 0.16 : phase === "flicker" ? 0.08 : 0, 3);
     // chase music swells as a guest closes in
     this.loop("chase", dark && danger > 0.25 ? Math.min(0.75, (danger - 0.25) * 1.4) : 0, danger > 0.25 ? 0.8 : 2.5);
     if (carnival && phase === "flicker") {
@@ -185,14 +191,72 @@ export class Sound {
     // Night ambience: something giggles, whispers or runs past, somewhere around you.
     if (dark && this.now > this.nextAmb) {
       this.nextAmb = this.now + 9 + Math.random() * 14 - danger * 5;
-      const pick = (["giggle", "reversedlaugh", "whisper", "childwhisper", "footsteps", "giggle"] as const)[Math.floor(Math.random() * 6)];
-      this.play(pick, { vol: 0.28 + Math.random() * 0.2, pan: Math.random() * 2 - 1, verb: 0.9, rate: 0.9 + Math.random() * 0.15 });
+      const pick = (["giggle", "reversedlaugh", "whisper", "childwhisper", "footsteps", "giggle", "distlaugh", "slam"] as const)[Math.floor(Math.random() * 8)];
+      this.play(pick, { vol: (pick === "slam" ? 0.22 : 0.28) + Math.random() * 0.2, pan: Math.random() * 2 - 1, verb: 0.9, rate: 0.9 + Math.random() * 0.15 });
     }
+  }
+
+  /**
+   * Menus: an empty funfair after closing. A room-tone bed, wind, a far-off ride still playing
+   * its tune too slowly, the lights buzzing, and once in a while something you'd rather not hear.
+   */
+  lobby() {
+    if (!this.ctx || this.lobbyTimer) return;
+    this.phase = null;
+    const carnival = this.loops.get("carnival");
+    if (carnival) carnival.el.playbackRate = 0.72;
+    this.loop("lobbyamb", 0.5, 2);
+    this.loop("wind", 0.12, 3);
+    this.loop("hum", 0.07, 1);
+    this.loop("carnival", 0.07, 3);
+    for (const n of ["flicker", "drone", "chase", "musicbox"] as const) this.loop(n, 0, 0.5);
+    this.nextLobby = this.now + 10 + Math.random() * 8;
+    this.lobbyTimer = setInterval(() => {
+      if (!this.ctx || this.now < this.nextLobby) return;
+      this.nextLobby = this.now + 14 + Math.random() * 22;
+      const r = Math.random();
+      const pan = Math.random() * 1.6 - 0.8;
+      if (r < 0.3) this.play("distlaugh", { vol: 0.16, pan, verb: 1, rate: 0.85 + Math.random() * 0.1 });
+      else if (r < 0.5) this.play("slam", { vol: 0.14, pan, verb: 1, rate: 0.8 });
+      else if (r < 0.7) this.play("footsteps", { vol: 0.1, pan, verb: 1, rate: 0.85 });
+      else if (r < 0.85) this.play("childwhisper", { vol: 0.1, pan, verb: 1 });
+      else {
+        // the ride's tune stalls for a moment, then grinds back up to speed
+        const c = this.loops.get("carnival");
+        if (c) {
+          c.el.playbackRate = 0.5;
+          setTimeout(() => (c.el.playbackRate = 0.72), 2500);
+        }
+      }
+    }, 500);
+  }
+  private stopLobby() {
+    if (this.lobbyTimer) clearInterval(this.lobbyTimer);
+    this.lobbyTimer = null;
+    this.loop("lobbyamb", 0, 1.5);
+  }
+
+  /** UI: a single typewriter key (typing your name). */
+  key() {
+    this.play("type", { vol: 0.35, rate: 0.9 + Math.random() * 0.25 });
+  }
+  /** UI: camcorder REC beep. */
+  rec() {
+    if (!this.play("recbeep", { vol: 0.45 })) this.tone(2000, 0.12, { type: "square", vol: 0.05 });
+  }
+  /** UI: a VHS tape sliding into the deck. */
+  tape() {
+    this.play("tape", { vol: 0.5 });
+  }
+  /** UI: paper being handled (reading notes). */
+  paper() {
+    this.play("paper", { vol: 0.4, rate: 0.9 + Math.random() * 0.2 });
   }
 
   /** Back-compat: the hum on its own (title/exit). */
   setHum(level: number) {
     if (!this.ctx) return;
+    if (level === 0 && this.lobbyTimer) this.stopLobby();
     this.loop("hum", level * 0.22, 0.1);
     if (level === 0) for (const n of LOOPS) this.loop(n, 0, 0.3);
   }

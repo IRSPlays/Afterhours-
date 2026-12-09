@@ -388,206 +388,311 @@ export interface GuestLook {
   t: number; l: number; lit: number; grab: number; hunting: boolean; moving: boolean; tint: string; seed: number;
 }
 
-/** The Party Guest: a tall, polite figure with a balloon for a head. No gore — just wrong. */
+/**
+ * The Party Guest. Far too tall and thin, in a rumpled party suit, with a stretched latex balloon for a
+ * head: hollow eyes with pinprick pupils that always look at you, and a smile that's much too wide.
+ * It moves like stop-motion: the head snaps to a new angle and holds. No gore, just wrong.
+ */
 export function drawGuest(ctx: CanvasRenderingContext2D, x: number, baseY: number, H: number, o: GuestLook) {
   const { t, l, lit, grab, tint, seed } = o;
-  const sway = Math.sin(t * 1.6 + seed) * H * 0.012;
-  const walk = o.moving ? Math.sin(t * (o.hunting ? 7 : 4) + seed) : 0;
+  // stop-motion: limbs update at ~8 fps (12 when hunting), which reads as "not alive"
+  const fps = o.hunting ? 12 : 8;
+  const tq = Math.floor(t * fps) / fps;
+  const sway = Math.sin(tq * 1.3 + seed) * H * 0.01;
+  const walk = o.moving ? Math.sin(tq * (o.hunting ? 7 : 3.6) + seed) : 0;
+  // the head snaps to a new angle every couple of seconds and holds it
+  const snapSlot = Math.floor(t / (o.hunting ? 0.9 : 2.3) + seed * 7);
+  const rnd = (k: number) => {
+    const v = Math.sin(snapSlot * 12.9898 + k * 78.233 + seed * 3.1) * 43758.5453;
+    return v - Math.floor(v);
+  };
+  const tilt = (rnd(1) - 0.5) * (o.hunting ? 1.1 : 0.55) + (o.hunting ? 0.25 : 0);
   ctx.save();
   ctx.translate(x, baseY);
-  if (lit > 0) ctx.translate((Math.random() - 0.5) * H * 0.02 * lit, (Math.random() - 0.5) * H * 0.01 * lit);
+  if (lit > 0) ctx.translate((Math.random() - 0.5) * H * 0.025 * lit, (Math.random() - 0.5) * H * 0.012 * lit);
   if (grab > 0) ctx.scale(1 + grab * 0.25, 1 + grab * 0.25);
-  const bodyA = 0.08 + 0.92 * l;
+  const bodyA = 0.06 + 0.94 * l;
+  const ink = "#0d0b10";
+  const cloth = "#1c1822";
 
   ctx.save();
   ctx.globalAlpha *= bodyA;
   // ground shadow
-  ctx.fillStyle = "rgba(0,0,0,0.35)";
+  ctx.fillStyle = "rgba(0,0,0,0.4)";
   ctx.beginPath();
-  ctx.ellipse(0, 0, H * 0.12, H * 0.02, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, H * 0.1, H * 0.016, 0, 0, Math.PI * 2);
   ctx.fill();
-  // legs
-  ctx.strokeStyle = "#17141c";
+
+  // legs: too long, thin, knees slightly wrong
+  ctx.strokeStyle = ink;
   ctx.lineCap = "round";
-  ctx.lineWidth = H * 0.035;
+  ctx.lineJoin = "round";
+  ctx.lineWidth = H * 0.026;
+  const hipY = -H * 0.46;
   for (const sgn of [-1, 1]) {
+    const step = walk * sgn;
     ctx.beginPath();
-    ctx.moveTo(sgn * H * 0.035, -H * 0.42);
-    ctx.lineTo(sgn * H * 0.05 + walk * sgn * H * 0.03, -H * 0.2);
-    ctx.lineTo(sgn * H * 0.045 + walk * sgn * H * 0.04, -H * 0.01);
+    ctx.moveTo(sgn * H * 0.03, hipY);
+    ctx.lineTo(sgn * H * 0.055 - step * H * 0.02, -H * 0.24); // knee bends outward
+    ctx.lineTo(sgn * H * 0.035 + step * H * 0.05, -H * 0.012);
     ctx.stroke();
-  }
-  // torso
-  const shoulderY = -H * 0.72;
-  const g = ctx.createLinearGradient(-H * 0.1, 0, H * 0.1, 0);
-  g.addColorStop(0, "#120f16");
-  g.addColorStop(0.5, "#2a2433");
-  g.addColorStop(1, "#120f16");
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.moveTo(-H * 0.1 + sway, shoulderY);
-  ctx.lineTo(H * 0.1 + sway, shoulderY);
-  ctx.lineTo(H * 0.065, -H * 0.4);
-  ctx.lineTo(-H * 0.065, -H * 0.4);
-  ctx.closePath();
-  ctx.fill();
-  // shirt + lapels
-  ctx.fillStyle = "#e9e2cf";
-  ctx.beginPath();
-  ctx.moveTo(-H * 0.03 + sway, shoulderY);
-  ctx.lineTo(H * 0.03 + sway, shoulderY);
-  ctx.lineTo(sway * 0.5, -H * 0.55);
-  ctx.closePath();
-  ctx.fill();
-  // bow tie
-  ctx.fillStyle = tint;
-  ctx.beginPath();
-  ctx.moveTo(sway, shoulderY + H * 0.012);
-  ctx.lineTo(sway - H * 0.035, shoulderY - H * 0.005);
-  ctx.lineTo(sway - H * 0.035, shoulderY + H * 0.03);
-  ctx.closePath();
-  ctx.moveTo(sway, shoulderY + H * 0.012);
-  ctx.lineTo(sway + H * 0.035, shoulderY - H * 0.005);
-  ctx.lineTo(sway + H * 0.035, shoulderY + H * 0.03);
-  ctx.closePath();
-  ctx.fill();
-  // arms — far too long. They reach for you when grabbing.
-  ctx.strokeStyle = "#1b1720";
-  ctx.lineWidth = H * 0.028;
-  const hands: Vec[] = [];
-  for (const sgn of [-1, 1]) {
-    const reach = grab;
-    const hx = sgn * (H * 0.13 + reach * H * 0.18) + sway - walk * sgn * H * 0.02;
-    const hy = -H * 0.3 - reach * H * 0.32 + Math.sin(t * 2 + sgn) * H * 0.01;
+    // shoe
+    ctx.fillStyle = ink;
     ctx.beginPath();
-    ctx.moveTo(sgn * H * 0.09 + sway, shoulderY + H * 0.02);
-    ctx.quadraticCurveTo(sgn * H * 0.16 + sway, -H * 0.5 - reach * H * 0.2, hx, hy);
-    ctx.stroke();
-    hands.push({ x: hx, y: hy });
-  }
-  ctx.fillStyle = "#f4f1ea";
-  for (const hnd of hands) {
-    ctx.beginPath();
-    ctx.arc(hnd.x, hnd.y, H * 0.026, 0, Math.PI * 2);
+    ctx.ellipse(sgn * H * 0.04 + step * H * 0.05, -H * 0.008, H * 0.028, H * 0.011, 0, 0, Math.PI * 2);
     ctx.fill();
   }
-  // balloon on a string from the right hand
-  const bx = H * 0.24 + Math.sin(t * 1.1 + seed) * H * 0.03;
-  const by = -H * 1.12 + Math.sin(t * 1.4 + seed) * H * 0.02;
-  ctx.strokeStyle = "rgba(230,230,230,0.7)";
-  ctx.lineWidth = Math.max(1, H * 0.004);
+
+  // torso: narrow, long, sloped shoulders
+  const shoulderY = -H * 0.76;
+  const g = ctx.createLinearGradient(-H * 0.09, 0, H * 0.09, 0);
+  g.addColorStop(0, "#0b090e");
+  g.addColorStop(0.45, cloth);
+  g.addColorStop(0.55, "#2b2533");
+  g.addColorStop(1, "#0b090e");
+  ctx.fillStyle = g;
   ctx.beginPath();
-  ctx.moveTo(hands[1].x, hands[1].y);
-  ctx.quadraticCurveTo(bx + H * 0.05, (by + hands[1].y) / 2, bx, by + H * 0.07);
-  ctx.stroke();
+  ctx.moveTo(-H * 0.035 + sway, shoulderY - H * 0.02);
+  ctx.quadraticCurveTo(-H * 0.09 + sway, shoulderY - H * 0.005, -H * 0.085 + sway, shoulderY + H * 0.05);
+  ctx.lineTo(-H * 0.06, hipY + H * 0.02);
+  ctx.lineTo(H * 0.06, hipY + H * 0.02);
+  ctx.lineTo(H * 0.085 + sway, shoulderY + H * 0.05);
+  ctx.quadraticCurveTo(H * 0.09 + sway, shoulderY - H * 0.005, H * 0.035 + sway, shoulderY - H * 0.02);
+  ctx.closePath();
+  ctx.fill();
+  // grubby shirt + crooked bow tie
+  ctx.fillStyle = "#cfc6ad";
+  ctx.beginPath();
+  ctx.moveTo(-H * 0.022 + sway, shoulderY - H * 0.018);
+  ctx.lineTo(H * 0.022 + sway, shoulderY - H * 0.018);
+  ctx.lineTo(sway * 0.6, -H * 0.6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.save();
+  ctx.translate(sway, shoulderY - H * 0.006);
+  ctx.rotate(0.35);
   ctx.fillStyle = tint;
   ctx.beginPath();
-  ctx.ellipse(bx, by, H * 0.055, H * 0.07, 0, 0, Math.PI * 2);
+  ctx.moveTo(0, 0);
+  ctx.lineTo(-H * 0.03, -H * 0.014);
+  ctx.lineTo(-H * 0.028, H * 0.016);
+  ctx.closePath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(H * 0.03, -H * 0.016);
+  ctx.lineTo(H * 0.03, H * 0.012);
+  ctx.closePath();
   ctx.fill();
-  ctx.fillStyle = "rgba(255,255,255,0.45)";
+  ctx.restore();
+  // limp party streamers hanging off the shoulders
+  ctx.lineWidth = Math.max(1, H * 0.004);
+  for (let i = 0; i < 3; i++) {
+    const sx = (i === 2 ? 1 : -1) * H * (0.06 + (i % 2) * 0.012) + sway;
+    ctx.strokeStyle = ["#8a3a4c", "#3c5f86", "#8a7a3a"][(i + Math.floor(seed)) % 3];
+    ctx.beginPath();
+    ctx.moveTo(sx, shoulderY + H * 0.01);
+    for (let k = 1; k <= 5; k++) ctx.lineTo(sx + Math.sin(k * 1.7 + i + tq * 2) * H * 0.008, shoulderY + H * 0.01 + k * H * 0.028);
+    ctx.stroke();
+  }
+
+  // arms: hang past the knees; long thin fingers. When it grabs, they come for you.
+  ctx.strokeStyle = cloth;
+  ctx.lineWidth = H * 0.022;
+  const hands: { x: number; y: number; a: number }[] = [];
+  for (const sgn of [-1, 1]) {
+    const reach = Math.max(grab, o.hunting ? 0.25 : 0);
+    const hx = sgn * (H * 0.1 + reach * H * 0.2) + sway - walk * sgn * H * 0.015;
+    const hy = -H * 0.17 - reach * H * 0.42 + Math.sin(tq * 1.5 + sgn + seed) * H * 0.008;
+    const ex = sgn * H * (0.13 + reach * 0.06) + sway;
+    const ey = -H * 0.5 - reach * H * 0.18;
+    ctx.beginPath();
+    ctx.moveTo(sgn * H * 0.075 + sway, shoulderY + H * 0.035);
+    ctx.lineTo(ex, ey); // elbow
+    ctx.lineTo(hx, hy);
+    ctx.stroke();
+    hands.push({ x: hx, y: hy, a: Math.atan2(hy - ey, hx - ex) });
+  }
+  // gloved hands with four long fingers
+  ctx.strokeStyle = "#e9e3d2";
+  ctx.lineWidth = Math.max(1, H * 0.009);
+  for (const hnd of hands) {
+    ctx.fillStyle = "#e9e3d2";
+    ctx.beginPath();
+    ctx.ellipse(hnd.x, hnd.y, H * 0.016, H * 0.022, hnd.a - Math.PI / 2, 0, Math.PI * 2);
+    ctx.fill();
+    for (let f = -1.5; f <= 1.5; f++) {
+      const a = hnd.a + f * 0.18 + Math.sin(tq * 3 + f + seed) * 0.08 * (grab + 0.3);
+      const len = H * (0.06 + (f === -0.5 || f === 0.5 ? 0.012 : 0));
+      ctx.beginPath();
+      ctx.moveTo(hnd.x, hnd.y);
+      ctx.quadraticCurveTo(hnd.x + Math.cos(a) * len * 0.6, hnd.y + Math.sin(a) * len * 0.6 + H * 0.004, hnd.x + Math.cos(a + 0.25) * len, hnd.y + Math.sin(a + 0.25) * len);
+      ctx.stroke();
+    }
+  }
+  // a half-deflated balloon trailing from one hand
+  const bx = hands[1].x + H * 0.08 + Math.sin(t * 0.9 + seed) * H * 0.02;
+  const by = hands[1].y - H * 0.42 + Math.sin(t * 1.2 + seed) * H * 0.015;
+  ctx.strokeStyle = "rgba(220,220,220,0.55)";
+  ctx.lineWidth = Math.max(1, H * 0.003);
   ctx.beginPath();
-  ctx.ellipse(bx - H * 0.018, by - H * 0.025, H * 0.012, H * 0.02, -0.4, 0, Math.PI * 2);
+  ctx.moveTo(hands[1].x, hands[1].y);
+  ctx.bezierCurveTo(hands[1].x + H * 0.06, hands[1].y - H * 0.12, bx - H * 0.04, by + H * 0.2, bx, by + H * 0.055);
+  ctx.stroke();
+  ctx.fillStyle = tint;
+  ctx.globalAlpha *= 0.9;
+  ctx.beginPath();
+  ctx.moveTo(bx, by + H * 0.055);
+  ctx.bezierCurveTo(bx - H * 0.06, by + H * 0.02, bx - H * 0.045, by - H * 0.06, bx + H * 0.005, by - H * 0.05);
+  ctx.bezierCurveTo(bx + H * 0.05, by - H * 0.045, bx + H * 0.04, by + H * 0.03, bx, by + H * 0.055);
   ctx.fill();
   ctx.restore();
 
-  // head
-  const r = H * 0.115 * (1 + lit * 0.55);
-  const hx = sway * 1.4 + Math.sin(t * 0.7 + seed) * H * 0.008;
-  const hy = shoulderY - r * 0.95;
-  const tilt = Math.sin(t * 0.5 + seed) * 0.12 + (o.hunting ? 0.18 : 0);
+  // ---- head: stretched latex balloon, pinched at the neck
+  const breathe = 1 + Math.sin(t * 1.1 + seed) * 0.025;
+  const r = H * 0.1 * (1 + lit * 0.6) * breathe;
+  const hx = sway * 1.4;
+  const hy = shoulderY - H * 0.05 - r * 1.15;
   ctx.save();
-  ctx.translate(hx, hy);
+  ctx.translate(hx, hy + r * 1.15);
   ctx.rotate(tilt);
+  ctx.translate(0, -r * 1.15);
   ctx.save();
   ctx.globalAlpha *= bodyA;
-  const hg = ctx.createRadialGradient(-r * 0.3, -r * 0.35, r * 0.1, 0, 0, r);
-  const inflateRed = Math.floor(lit * 60);
-  hg.addColorStop(0, "#fffbe6");
-  hg.addColorStop(0.6, `rgb(${240},${226 - inflateRed},${166 - inflateRed})`);
-  hg.addColorStop(1, "#b9a868");
+  // neck: the balloon's knot and a twist of rubber
+  ctx.fillStyle = "#a39a78";
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.12, r * 1.15);
+  ctx.quadraticCurveTo(0, r * 1.0, r * 0.12, r * 1.15);
+  ctx.lineTo(r * 0.07, r * 1.45);
+  ctx.lineTo(-r * 0.07, r * 1.45);
+  ctx.closePath();
+  ctx.fill();
+  // the balloon: taller than wide, narrowing to the knot, waxy pale yellow
+  const hg = ctx.createRadialGradient(-r * 0.35, -r * 0.45, r * 0.05, 0, 0, r * 1.25);
+  const red = Math.floor(lit * 70);
+  hg.addColorStop(0, "#fffbea");
+  hg.addColorStop(0.45, `rgb(236,${222 - red},${170 - red})`);
+  hg.addColorStop(0.85, "#a99d6d");
+  hg.addColorStop(1, "#6f6648");
   ctx.fillStyle = hg;
   ctx.beginPath();
-  ctx.ellipse(0, 0, r, r * 1.05, 0, 0, Math.PI * 2);
+  ctx.moveTo(0, -r * 1.1);
+  ctx.bezierCurveTo(r * 0.98, -r * 1.12, r * 1.08, r * 0.35, r * 0.12, r * 1.12);
+  ctx.lineTo(-r * 0.12, r * 1.12);
+  ctx.bezierCurveTo(-r * 1.08, r * 0.35, -r * 0.98, -r * 1.12, 0, -r * 1.1);
   ctx.fill();
-  // knot
-  ctx.fillStyle = "#b9a868";
+  // latex sheen + a few grubby marks
+  ctx.fillStyle = "rgba(255,255,255,0.35)";
   ctx.beginPath();
-  ctx.moveTo(-r * 0.12, r * 1.02);
-  ctx.lineTo(r * 0.12, r * 1.02);
-  ctx.lineTo(0, r * 1.18);
+  ctx.ellipse(-r * 0.42, -r * 0.55, r * 0.1, r * 0.24, -0.35, 0, Math.PI * 2);
   ctx.fill();
-  // cheeks
-  ctx.fillStyle = tint + "55";
-  ctx.beginPath();
-  ctx.arc(-r * 0.55, r * 0.2, r * 0.16, 0, Math.PI * 2);
-  ctx.arc(r * 0.55, r * 0.2, r * 0.16, 0, Math.PI * 2);
-  ctx.fill();
-  // party hat
+  ctx.fillStyle = "rgba(60,50,30,0.18)";
+  for (let i = 0; i < 5; i++) {
+    const a = seed * 3 + i * 2.1;
+    ctx.beginPath();
+    ctx.arc(Math.cos(a) * r * 0.55, Math.sin(a * 1.3) * r * 0.6, r * (0.04 + (i % 3) * 0.02), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // crooked, crushed party hat
   ctx.save();
-  ctx.translate(r * 0.15, -r * 0.85);
-  ctx.rotate(0.25);
-  const hatH = r * 1.1;
+  ctx.translate(-r * 0.25, -r * 0.95);
+  ctx.rotate(-0.55);
+  const hatH = r * 0.85;
   ctx.beginPath();
-  ctx.moveTo(-r * 0.42, 0);
-  ctx.lineTo(r * 0.42, 0);
-  ctx.lineTo(0, -hatH);
+  ctx.moveTo(-r * 0.32, 0);
+  ctx.lineTo(r * 0.32, 0);
+  ctx.lineTo(r * 0.12, -hatH * 0.75);
+  ctx.lineTo(r * 0.24, -hatH);
+  ctx.lineTo(-r * 0.02, -hatH * 0.7);
   ctx.closePath();
   ctx.save();
   ctx.clip();
   for (let i = -3; i < 6; i++) {
-    ctx.fillStyle = i % 2 ? tint : "#f6f0de";
-    ctx.beginPath();
-    ctx.moveTo(-r, -i * hatH * 0.22);
-    ctx.lineTo(r, -i * hatH * 0.22 - hatH * 0.35);
-    ctx.lineTo(r, -i * hatH * 0.22 - hatH * 0.57);
-    ctx.lineTo(-r, -i * hatH * 0.22 - hatH * 0.22);
-    ctx.fill();
+    ctx.fillStyle = i % 2 ? tint : "#d8d0b8";
+    ctx.fillRect(-r, -i * hatH * 0.2 - hatH * 0.2, r * 2, hatH * 0.1);
+    ctx.fillStyle = i % 2 ? "#d8d0b8" : tint;
+    ctx.fillRect(-r, -i * hatH * 0.2 - hatH * 0.1, r * 2, hatH * 0.1);
   }
   ctx.restore();
-  ctx.fillStyle = "#f6f0de";
-  ctx.beginPath();
-  ctx.arc(0, -hatH, r * 0.13, 0, Math.PI * 2);
-  ctx.fill();
   ctx.restore();
   ctx.restore();
 
-  // face — drawn twice: printed on the balloon, and glowing in the dark
-  const smileW = o.hunting ? 0.72 : 0.6;
-  const face = (stroke: string, fill: string) => {
-    ctx.fillStyle = fill;
+  // face: hollow eyes with pinprick pupils, and the smile
+  const wide = o.hunting ? 0.82 : 0.68;
+  const eyeH = o.hunting ? 0.17 : 0.21;
+  const face = (glowing: boolean) => {
+    // hollow eye sockets
+    for (const sgn of [-1, 1]) {
+      ctx.fillStyle = glowing ? "rgba(0,0,0,0)" : "#0a0806";
+      ctx.beginPath();
+      ctx.ellipse(sgn * r * 0.34, -r * 0.2, r * 0.13, r * eyeH, sgn * 0.12, 0, Math.PI * 2);
+      ctx.fill();
+      // pinprick pupils: always on you
+      ctx.fillStyle = glowing ? "#fffdf0" : "#f3eedc";
+      ctx.beginPath();
+      ctx.arc(sgn * r * 0.33, -r * 0.18, r * (glowing ? 0.035 : 0.028), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // the smile: a thin crescent running almost ear to ear, full of small even teeth
+    const y0 = r * 0.22;
+    ctx.fillStyle = glowing ? "rgba(0,0,0,0)" : "#0a0806";
     ctx.beginPath();
-    ctx.ellipse(-r * 0.33, -r * 0.18, r * 0.1, r * (o.hunting ? 0.07 : 0.16), 0, 0, Math.PI * 2);
-    ctx.ellipse(r * 0.33, -r * 0.18, r * 0.1, r * (o.hunting ? 0.07 : 0.16), 0, 0, Math.PI * 2);
+    ctx.moveTo(-r * wide, y0 - r * 0.12);
+    ctx.quadraticCurveTo(0, y0 + r * 0.62, r * wide, y0 - r * 0.12);
+    ctx.quadraticCurveTo(0, y0 + r * 0.3, -r * wide, y0 - r * 0.12);
     ctx.fill();
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = r * 0.09;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.arc(0, -r * 0.2, r * smileW, 0.12 * Math.PI, 0.88 * Math.PI);
-    ctx.stroke();
-    if (o.hunting) {
-      ctx.lineWidth = r * 0.035;
-      for (let i = -3; i <= 3; i++) {
-        const a = Math.PI / 2 + i * 0.16;
+    ctx.fillStyle = glowing ? "#fffdf0" : "#ece5cc";
+    const n = o.hunting ? 13 : 11;
+    for (let i = 1; i < n; i++) {
+      const u = i / n;
+      const xx = -r * wide + u * 2 * r * wide;
+      const top = y0 - r * 0.12 + (1 - (2 * u - 1) ** 2) * r * 0.21;
+      const bot = y0 - r * 0.12 + (1 - (2 * u - 1) ** 2) * r * 0.36;
+      const tw = r * 0.05;
+      ctx.fillRect(xx - tw / 2, top, tw * 0.8, (bot - top) * 0.92);
+    }
+    // creases at the corners of the smile
+    if (!glowing) {
+      ctx.strokeStyle = "rgba(40,30,15,0.5)";
+      ctx.lineWidth = r * 0.025;
+      for (const sgn of [-1, 1]) {
         ctx.beginPath();
-        ctx.moveTo(Math.cos(a) * r * smileW * 0.82, -r * 0.2 + Math.sin(a) * r * smileW * 0.82);
-        ctx.lineTo(Math.cos(a) * r * smileW * 1.06, -r * 0.2 + Math.sin(a) * r * smileW * 1.06);
+        ctx.moveTo(sgn * r * wide, y0 - r * 0.12);
+        ctx.quadraticCurveTo(sgn * r * (wide + 0.08), y0 - r * 0.22, sgn * r * (wide + 0.02), y0 - r * 0.34);
         ctx.stroke();
       }
     }
   };
   ctx.save();
   ctx.globalAlpha *= bodyA;
-  face("#14110c", "#14110c");
+  face(false);
   ctx.restore();
   if (l < 0.6) {
+    // in the dark you only see the pinprick eyes and the teeth
     ctx.save();
-    ctx.globalAlpha *= (0.6 - l) * 1.5 * (0.85 + 0.15 * Math.sin(t * 9 + seed));
-    glow(ctx, "#ffffff", r * 0.6);
-    face("#f8f4e8", "#f8f4e8");
+    ctx.globalAlpha *= (0.6 - l) * 1.6 * (0.8 + 0.2 * Math.sin(t * 11 + seed));
+    glow(ctx, "#ffffff", r * 0.5);
+    face(true);
     ctx.restore();
   }
   ctx.restore();
+  ctx.restore();
+}
+
+/** The party popper art (Twemoji, CC-BY 4.0), loaded once for the canvas. */
+let popperImg: HTMLImageElement | null = null;
+function drawPopperProp(ctx: CanvasRenderingContext2D, x: number, y: number, S: number, t: number) {
+  if (!popperImg && typeof Image !== "undefined") {
+    popperImg = new Image();
+    popperImg.src = "/art/popper.svg";
+  }
+  if (!popperImg || !popperImg.complete || !popperImg.naturalWidth) return;
+  const sz = S * 1.4;
+  ctx.save();
+  ctx.translate(x, y - sz * 0.5 + Math.sin(t * 2) * S * 0.05);
+  ctx.rotate(Math.sin(t * 1.3) * 0.08);
+  ctx.shadowColor = "rgba(255,79,163,0.7)";
+  ctx.shadowBlur = S * 0.3;
+  ctx.drawImage(popperImg, -sz / 2, -sz / 2, sz, sz);
   ctx.restore();
 }
 
@@ -669,6 +774,7 @@ export function drawWorld(v: View) {
       d: p.d,
       draw: () => {
         ctx.save();
+        drawPopperProp(ctx, p.x, p.y, Math.max(p.size, 18), t);
         for (let i = 0; i < 8; i++) {
           const a = t * 3 + i;
           ctx.fillStyle = ["#ff4fa3", "#3fd0ff", "#ffd23f", "#7dffa8"][i % 4];
