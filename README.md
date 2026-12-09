@@ -29,6 +29,11 @@ The camera, GPS and compass only work over **HTTPS**, so deploy it before playin
      The tracker on your staff pager shows the mapped spots. When there are enough, the host taps **DONE · OPEN THE PARK**.
      Coins, rooms, booths and the Party Guests' routes are then placed **only on spots someone walked**,
      Nothing spawns inside a table or a ball pit.
+   - **Saved maps**: every walked map is kept on the host's phone under the name you give it, with a note on the start spot
+     ("blue mat, aiming at the slide"). Under **WHICH MAP** the host picks a saved map, which opens the park straight away with
+     no walking, or taps **+ WALK A NEW MAP**. Maps can be renamed, walked again (the new walk replaces the old one) or
+     deleted with ✕. A saved map only lines up if everyone calibrates on the same spot, aiming at the same landmark, as
+     when it was walked. Clients see the map name and start spot in the lobby and on the calibration screen.
    - **LAYOUT → OPEN AREA**: an empty field. Things are scattered in a circle of the chosen radius.
 
     One person taps **HOST A GAME** and reads out the 4-letter code. Everyone else taps **JOIN A GAME**.

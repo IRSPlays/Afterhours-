@@ -8,6 +8,7 @@ import { perf, setLow, setRes, type Res } from "@/lib/perf";
 import { iceServers } from "@/lib/net";
 import type { Sensors } from "@/lib/sensors";
 import { Session } from "@/lib/session";
+import { cleanName, defaultMapName, deleteMap, listMaps, renameMap, type SavedMap } from "@/lib/maps";
 
 export type LobbyMode = "host" | "join" | "solo";
 
@@ -54,6 +55,92 @@ function Seg<T extends string | number>({ value, options, onChange, disabled }: 
           {l}
         </button>
       ))}
+    </div>
+  );
+}
+
+const ago = (t: number) => {
+  const d = Math.floor((Date.now() - t) / 86400000);
+  return d <= 0 ? "TODAY" : d === 1 ? "YESTERDAY" : `${d} DAYS AGO`;
+};
+
+/** Saved walked maps on this phone: pick one, walk a new one, rename or bin them. */
+function MapPicker({ session, onPick }: { session: Session; onPick: () => void }) {
+  const [maps, setMaps] = useState<SavedMap[]>([]);
+  const [plan, setPlan] = useState(session.mapPlan);
+  useEffect(() => {
+    const all = listMaps();
+    setMaps(all);
+    // last-played map is the default: you usually play the same playground again
+    if (all[0] && !session.mapPlan.id && session.mapPlan.mode === "new" && !session.mapPlan.name) apply({ mode: "saved", id: all[0].id, name: all[0].name, spot: all[0].spot });
+    else if (!session.mapPlan.name) apply({ mode: "new", id: null, name: defaultMapName(), spot: "" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function apply(p: Session["mapPlan"]) {
+    session.mapPlan = p;
+    setPlan(p);
+    session.setSettings({ mapName: cleanName(p.name) || undefined, mapSpot: p.spot.trim() || undefined });
+    onPick();
+  }
+  const edit = (patch: Partial<Session["mapPlan"]>) => {
+    const p = { ...plan, ...patch };
+    if (p.mode === "saved" && p.id) {
+      renameMap(p.id, p.name, p.spot);
+      setMaps(listMaps());
+    }
+    apply(p);
+  };
+  const bin = (m: SavedMap) => {
+    if (!confirm(`Throw away "${m.name}"? You'd have to walk it again.`)) return;
+    deleteMap(m.id);
+    const rest = listMaps();
+    setMaps(rest);
+    if (plan.id === m.id) apply({ mode: "new", id: null, name: defaultMapName(), spot: "" });
+  };
+
+  const sel = plan.mode === "saved" ? maps.find((m) => m.id === plan.id) : null;
+  return (
+    <div className="field">
+      <label>WHICH MAP · SAVED ON THIS PHONE</label>
+      <div className="maplist">
+        <button className={`maprow new ${plan.mode === "new" && !plan.id ? "on" : ""}`} onClick={() => apply({ mode: "new", id: null, name: defaultMapName(), spot: "" })}>
+          <b>+ WALK A NEW MAP</b>
+          <small>WALK THE PATHS FIRST · SAVED WHEN YOU TAP DONE</small>
+        </button>
+        {maps.map((m) => (
+          <div className={`maprow ${plan.id === m.id ? "on" : ""}`} key={m.id}>
+            <button className="pick" onClick={() => apply({ mode: "saved", id: m.id, name: m.name, spot: m.spot })}>
+              <b>{m.name}</b>
+              <small>
+                {m.crumbs.length} SPOTS · {ago(m.updated)} · PLAYED {m.plays}×
+              </small>
+            </button>
+            <button className="bin" aria-label={`Delete ${m.name}`} onClick={() => bin(m)}>
+              ✕
+            </button>
+          </div>
+        ))}
+      </div>
+      {maps.length === 0 && <p className="tiny">No saved maps yet. The first one you walk is kept on this phone.</p>}
+      <div className="mapedit">
+        <label>{plan.mode === "new" ? (plan.id ? "WALK AGAIN AS" : "NAME THE NEW MAP") : "MAP NAME"}</label>
+        <input value={plan.name} maxLength={24} placeholder="SCHOOL HALL" onChange={(e) => edit({ name: e.target.value.toUpperCase() })} />
+        <label>START SPOT · WHERE EVERYONE CALIBRATES</label>
+        <input className="spot" value={plan.spot} maxLength={60} placeholder="Blue mat, aiming at the slide" onChange={(e) => edit({ spot: e.target.value })} />
+      </div>
+      {sel && (
+        <>
+          <p className="tiny">
+            Opens straight away, no walking. Calibrate on the <b>same spot</b>, aiming at the <b>same landmark</b> as when it was walked, or
+            things end up in the wrong places.
+          </p>
+          <button className="btn rewalk" onClick={() => apply({ mode: "new", id: sel.id, name: sel.name, spot: sel.spot })}>
+            WALK THIS MAP AGAIN <small>REPLACES IT</small>
+          </button>
+        </>
+      )}
+      {plan.mode === "new" && plan.id && <p className="tiny">You&apos;ll walk it again and the new walk replaces the saved one when you tap DONE.</p>}
     </div>
   );
 }
@@ -231,6 +318,12 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
                 </div>
               ))}
             </div>
+            {session.role === "client" && s?.layout === "map" && s.mapName && (
+              <p className="tiny">
+                MAP · <b>{s.mapName}</b>
+                {s.mapSpot ? ` · START SPOT: ${s.mapSpot}` : ""}
+              </p>
+            )}
             {session.role === "client" && <p className="tiny">Waiting for the host to start the game…</p>}
           </div>
         )}
@@ -335,6 +428,7 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
                   : "EMPTY FIELDS · things are scattered in a circle around the start"}
               </p>
             </div>
+            {s.layout === "map" && session.isAuthority && <MapPicker session={session} onPick={rerender} />}
             {s.layout === "circle" && (
               <div className="field">
                 <label>PLAY AREA RADIUS · CENTRED ON YOU NOW</label>

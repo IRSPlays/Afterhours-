@@ -1,6 +1,7 @@
 // One object that runs a match, whether you're the host, a client, or alone.
 import { DEFAULT_SETTINGS, PLAYER_COLORS, type MoveMode, type Settings } from "./config";
 import type { LatLon } from "./geo";
+import { getMap, markPlayed, saveMap } from "./maps";
 import { ClientNet, HostNet } from "./net";
 import { applyAction, applyInput, createGame, newPlayer, step } from "./sim";
 import type { ActionKind, ClientMsg, GameEvent, GameState, HostMsg, LobbyPlayer } from "./types";
@@ -27,6 +28,10 @@ export class Session {
   state: GameState | null = null;
   origin: LatLon | null = null;
   move: MoveMode = "steps";
+  /** host only: walk a new map (id set = walk an old one again) or play a saved one */
+  mapPlan: { mode: "new" | "saved"; id: string | null; name: string; spot: string } = { mode: "new", id: null, name: "", spot: "" };
+  /** host only: the map this game's walk was saved as, once saved (false = saving failed) */
+  savedMap: string | false | null = null;
   get simulated() {
     return this.move === "joystick";
   }
@@ -153,7 +158,11 @@ export class Session {
     if (!this.isAuthority) return;
     this.origin = origin;
     this.move = move;
-    this.state = createGame(this.settings, this.lobby);
+    const plan = this.mapPlan;
+    const saved = this.settings.layout === "map" && plan.mode === "saved" && plan.id ? getMap(plan.id) : null;
+    if (saved) markPlayed(saved.id);
+    this.savedMap = saved ? saved.id : null;
+    this.state = createGame(this.settings, this.lobby, saved?.crumbs);
     this.lastSeq = this.state.seq;
     this.host?.broadcast({ type: "start", origin, move, state: this.state });
     this.timers.push(setInterval(() => this.hostTick(), 100));
@@ -214,12 +223,22 @@ export class Session {
     this.client?.send({ type: "in", x: this.pos.x, y: this.pos.y, z: this.pos.z, heading: this.heading, flash: this.flash });
   }
 
+  /** The walk just finished on the host: keep it on this phone for next time. */
+  private saveWalk() {
+    const s = this.state;
+    if (!s || !this.isAuthority || this.savedMap !== null) return;
+    const p = this.mapPlan;
+    const m = saveMap(p.name, p.spot, s.crumbs, p.id ?? undefined);
+    this.savedMap = m ? m.id : false;
+  }
+
   private drainEvents() {
     const s = this.state;
     if (!s) return;
     for (const e of s.events) {
       if (e.seq <= this.lastSeq) continue;
       this.lastSeq = e.seq;
+      if (e.kind === "mapdone") this.saveWalk();
       this.onEvent(e);
     }
   }

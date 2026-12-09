@@ -48,6 +48,10 @@ export interface Settings {
   monsters: number;
   tickets: number;
   pace: PaceKey;
+  /** the saved map being played or walked (shown to everyone; the crumbs stay on the host) */
+  mapName?: string;
+  /** where to stand and what to aim at when calibrating on that map */
+  mapSpot?: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = { layout: "map", radius: 15, monsters: 2, tickets: 3, pace: "normal" };

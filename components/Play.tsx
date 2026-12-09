@@ -436,7 +436,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           break;
         case "mapdone":
           sound.unlock();
-          showCard({ kind: "lights", tag: `${e.n} SPOTS MAPPED`, title: "PARK OPEN", sub: "Coins are on the paths you walked. Collect what you can while the lights are on.", dur: 3.6 });
+          showCard({ kind: "lights", tag: `${e.n} SPOTS MAPPED`, title: "PARK OPEN", sub: `${session.savedMap ? `Saved on this phone as ${session.state?.settings.mapName ?? "a map"}. ` : session.savedMap === false ? "Couldn't save this map (phone storage full). " : ""}Coins are on the paths you walked. Collect what you can while the lights are on.`, dur: 3.6 });
           break;
         case "exitopen":
           sound.win();
@@ -1095,7 +1095,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
 
           {hud.phase === "mapping" && calibrated && (
             <div className="mapping">
-              <div className="kicker">STEP 2 · MAP THE PLAYGROUND</div>
+              <div className="kicker">STEP 2 · MAP THE PLAYGROUND{session.state?.settings.mapName ? ` · ${session.state.settings.mapName}` : ""}</div>
               <h2>WALK EVERYWHERE YOU&apos;RE ALLOWED TO GO</h2>
               <p>
                 Walk along the walkways, between the tables and around the play structures. Coins and everything else will only
@@ -1388,6 +1388,12 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
               side is fine), aim the crosshair at the landmark, hold still, then tap CALIBRATE. Whenever you pass this spot again,
               tap <b>⌖ AT START</b> to wipe out any drift.
             </p>
+            {session.state?.settings.layout === "map" && session.state.settings.mapName && (
+              <div className="calib-map">
+                MAP · <b>{session.state.settings.mapName}</b>
+                {session.state.settings.mapSpot ? <> · STAND ON: <b>{session.state.settings.mapSpot}</b></> : null}
+              </div>
+            )}
             {xrError && <p className="err">{xrError}</p>}
             {session.move === "steps" && !session.simulated && <TurnTest sensors={sensors} onFlip={() => sound.click()} />}
             {(xrState === "checking" || xrState === "off" || xrState === "nosupport") && (

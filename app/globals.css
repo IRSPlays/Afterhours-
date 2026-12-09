@@ -958,3 +958,21 @@ canvas.gl { display: none; }
 .pg-name { left: auto; right: 86px; max-width: 34%; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
 /* four resolution choices: let the longest one wrap onto two lines */
 .seg button { line-height: 1.1; }
+
+/* ---- saved maps (lobby, host) ---- */
+.maplist { display: grid; gap: 6px; }
+.maprow { display: flex; align-items: stretch; gap: 0; border: 2px solid #2a1d10; background: rgba(255,250,230,0.35); position: relative; }
+.maprow:nth-child(odd) { rotate: -0.4deg; }
+.maprow.new { display: grid; text-align: left; padding: 9px 12px; border-style: dashed; cursor: pointer; font: inherit; color: #2a1d10; }
+.maprow .pick { flex: 1; min-width: 0; display: grid; text-align: left; padding: 9px 12px; background: none; border: 0; color: #2a1d10; font: inherit; cursor: pointer; }
+.maprow b { font-family: var(--display); font-size: 24px; letter-spacing: 0.04em; line-height: 1.05; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.maprow small { font-family: var(--type); font-size: 11px; color: #5a4330; }
+.maprow .bin { flex: none; width: 46px; border: 0; border-left: 2px dashed rgba(42,29,16,0.5); background: none; color: #a3200e; font-size: 20px; cursor: pointer; }
+.maprow.on { background: rgba(255,214,120,0.55); }
+.maprow.on::after { content: ""; position: absolute; inset: -5px -4px; border: 2.5px solid #a3200e; border-radius: 46% 52% 44% 50% / 60% 50% 56% 48%; rotate: -1deg; pointer-events: none; }
+.mapedit { display: grid; gap: 4px; margin-top: 6px; }
+.panel .mapedit input { font-size: 18px; padding: 8px 10px; letter-spacing: 0.05em; }
+.panel .mapedit input.spot { text-transform: none; font-size: 16px; letter-spacing: 0.02em; }
+.panel .btn.rewalk { font-size: 20px; padding: 8px 12px; min-height: 0; }
+.panel .mapedit input + label { margin-top: 4px; }
+.calib-map { font-family: var(--type); font-size: 13px; color: #2a1d10; background: rgba(255,214,120,0.5); padding: 6px 8px; border: 1.5px dashed #2a1d10; }

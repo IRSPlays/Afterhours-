@@ -4,7 +4,7 @@ import {
   LIVES, PACES, PICK_R, PLAYER_COLORS, POP_RESPAWN, POP_TIME, REVIVE_COST, REVIVE_R, ROOM_MAX, ROOM_R, type Settings,
 } from "./config";
 import { angleDiff, bearing, dist, moveToward, type Vec } from "./geo";
-import type { ActionKind, EventKind, GameEvent, GameState, LobbyPlayer, Monster, Player } from "./types";
+import type { ActionKind, Crumb, EventKind, GameEvent, GameState, LobbyPlayer, Monster, Player } from "./types";
 import { crumbSpot, edgeSpot, generateFromCrumbs, generateWorld, makeMonsters, nearestZ, randomCrumb } from "./world";
 import { scaleOf } from "./config";
 
@@ -21,18 +21,24 @@ export function newPlayer(lp: LobbyPlayer): Player {
   };
 }
 
-export function createGame(settings: Settings, lobby: LobbyPlayer[]): GameState {
+/** `saved`: a map walked in an earlier game; the park opens straight away on it. */
+export function createGame(settings: Settings, lobby: LobbyPlayer[], saved?: Crumb[]): GameState {
   const seed = Math.floor(Math.random() * 1e9);
   const mapped = settings.layout === "map";
   const world = mapped ? { items: [], rooms: [], booths: [] } : generateWorld(settings, seed);
   const pace = PACES[settings.pace];
   const players: Record<string, Player> = {};
   lobby.forEach((lp, i) => (players[lp.id] = newPlayer({ ...lp, color: lp.color || PLAYER_COLORS[i % 4] })));
-  return {
+  const s: GameState = {
     seed, settings: { ...settings }, t: 0, phase: mapped ? "mapping" : "lights", phaseStart: 0, phaseEnd: mapped ? 1e9 : rnd(...pace.firstLight),
     blackouts: 0, coins: 0, tickets: 0, escape: 0, players,
     monsters: makeMonsters(settings.monsters), ...world, exit: null, decoys: [], events: [], seq: 0, crumbs: [],
   };
+  if (mapped && saved && saved.length >= MIN_CRUMBS) {
+    s.crumbs = saved.slice(0, MAX_CRUMBS).map((c) => [c[0], c[1], c[2] ?? 0] as Crumb);
+    finishMapping(s);
+  }
+  return s;
 }
 
 function emit(s: GameState, kind: EventKind, e: Partial<GameEvent> = {}) {
