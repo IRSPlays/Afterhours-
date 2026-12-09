@@ -14,9 +14,6 @@ export interface Item {
 /** A walked spot recorded while mapping: [x, y, floor height]. Everything spawns on these. */
 export type Crumb = [number, number, number];
 
-/** A wall marked while mapping: [x1, y1, x2, y2] (metres). Monsters behind it are hidden. */
-export type Wall = [number, number, number, number];
-
 export interface Room {
   id: string;
   name: string;
@@ -105,8 +102,7 @@ export type EventKind =
   | "lost"
   | "join"
   | "leave"
-  | "mapdone"
-  | "wall";
+  | "mapdone";
 
 export interface GameEvent {
   seq: number;
@@ -143,7 +139,6 @@ export interface GameState {
   booths: Booth[];
   exit: { x: number; y: number; z?: number } | null;
   crumbs: Crumb[];
-  walls: Wall[];
   decoys: Decoy[];
   events: GameEvent[];
   seq: number;
@@ -169,4 +164,4 @@ export type HostMsg =
   | { type: "snap"; state: Omit<GameState, "crumbs"> & { crumbs?: GameState["crumbs"] } }
   | { type: "kick"; reason: string };
 
-export type ActionKind = "unlock" | "booth" | "popper" | "revive" | "finishmap" | "wall" | "unwall";
+export type ActionKind = "unlock" | "booth" | "popper" | "revive" | "finishmap";

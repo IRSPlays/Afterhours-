@@ -14,7 +14,7 @@ import { availableAction, MAX_CRUMBS, MIN_CRUMBS } from "@/lib/sim";
 import type { GameEvent, GameState, Phase } from "@/lib/types";
 import { enableSensors } from "./Lobby";
 import { XRTracker, xrSupported } from "@/lib/xr";
-import { ahead, occlusion } from "@/lib/occlusion";
+import { occlusion } from "@/lib/occlusion";
 import { perf, RES_K, setLow, setRes, type Res } from "@/lib/perf";
 import { useWakeLock } from "@/lib/wakelock";
 
@@ -56,7 +56,6 @@ interface Hud {
   accuracy: number;
   xrLost: boolean;
   crumbs: number;
-  walls: number;
   /** motion tracker range (m) and how many guests are on it */
   range: number;
   contacts: number;
@@ -274,17 +273,6 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
   // AR / step modes share one calibration: centre spot + common landmark.
   const needsCal = session.move === "ar" || session.move === "steps";
   const [calibrated, setCalibrated] = useState(!needsCal);
-  // marking a wall: where the first end was (a point just in front of you when you tapped)
-  const [wallStart, setWallStart] = useState<{ x: number; y: number } | null>(null);
-  const WALL_GAP = 0.6; // you stand about an arm's length from the wall
-  const markWall = () => {
-    const p = ahead(session.pos.x, session.pos.y, session.heading, WALL_GAP);
-    sound.click();
-    if (!wallStart) return setWallStart(p);
-    const r = (v: number) => Math.round(v * 100) / 100;
-    session.act("wall", [wallStart.x, wallStart.y, p.x, p.y].map(r).join(","));
-    setWallStart(null);
-  };
   const calibratedRef = useRef(!needsCal);
   calibratedRef.current = calibrated;
   // checking/off/nosupport = waiting for the player to choose; "steps" = they chose step tracking
@@ -841,7 +829,6 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           roomOffline: !!session.host && !session.host.online,
           accuracy: sensors.accuracy,
           crumbs: s.crumbs.length,
-          walls: s.walls?.length ?? 0,
           range: trkRange,
           contacts: trkContacts,
           xrLost: !!xr.current?.active && !!xr.current.cal && !xr.current.tracking,
@@ -1119,29 +1106,6 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
               </p>
               <div className="map-count">
                 <b>{hud.crumbs}</b> SPOTS MAPPED {hud.crumbs < MIN_CRUMBS ? `· NEED ${MIN_CRUMBS}` : hud.crumbs >= MAX_CRUMBS ? "· MAP FULL" : hud.crumbs < 40 ? "· MORE IS BETTER" : "· GREAT"}
-              </div>
-              <div className="wall-mark">
-                <p className="tiny">
-                  {wallStart
-                    ? "NOW WALK SIDEWAYS ALONG THE WALL, STILL FACING IT, AND TAP END AT THE OTHER END."
-                    : "WALLS HIDE MONSTERS BEHIND THEM. STAND AN ARM'S LENGTH FROM A WALL, FACE IT, TAP START."}
-                </p>
-                <div className="wall-btns">
-                  <button className={`btn ${wallStart ? "primary" : ""}`} onClick={markWall}>
-                    {wallStart ? "END WALL" : "START WALL"} <small>{hud.walls} MARKED</small>
-                  </button>
-                  <button
-                    className="btn"
-                    disabled={!wallStart && hud.walls === 0}
-                    onClick={() => {
-                      sound.click();
-                      if (wallStart) setWallStart(null);
-                      else session.act("unwall");
-                    }}
-                  >
-                    {wallStart ? "CANCEL" : "UNDO"}
-                  </button>
-                </div>
               </div>
               {session.isAuthority ? (
                 <button className="btn primary" disabled={hud.crumbs < MIN_CRUMBS} onClick={() => session.act("finishmap")}>

@@ -1,6 +1,6 @@
 // Canvas renderer for the "fake AR" layer: things are placed on top of the live camera
 // using GPS distance + compass bearing, like a heads-up display.
-import { depthHides, drawOccluded, losBlocked, mapVisibility, occlusion, type Box } from "./occlusion";
+import { depthHides, drawOccluded, mapBlocked, mapVisibility, occlusion, type Box } from "./occlusion";
 import type { DepthGrid } from "./xr";
 import { HFOV, LIGHT_CONE, POP_TIME, VIEW_DIST, GRAB_TIME, scaleOf } from "./config";
 import { angleDiff, bearing, dist, type Vec } from "./geo";
@@ -810,7 +810,7 @@ export function drawWorld(v: View) {
       const l = lightAt(v, p.rel, p.d);
       const close = p.d < 3 || m.grab > 0; // never hide what's about to grab you
       // no depth map: hide it if the line to it crosses ground nobody walked (a wall or a structure)
-      const seen = depth || close || !occlusion.on ? 1 : mapVisibility(m.id, losBlocked(s, v.me, at), v.dt);
+      const seen = depth || close || !occlusion.on ? 1 : mapVisibility(m.id, mapBlocked(s.crumbs, v.me, at), v.dt);
       if (seen < 0.02) continue;
       list.push({
         d: p.d,
@@ -948,11 +948,11 @@ export function drawRadar(v: View, o?: { ctx: CanvasRenderingContext2D; cx: numb
     ? {
         bg: o.alarm ? "rgba(90,14,4,0.35)" : "rgba(40,20,4,0.25)", ring: o.alarm ? "rgba(255,90,42,0.6)" : "rgba(255,181,71,0.55)",
         grid: o.alarm ? "rgba(255,90,42,0.22)" : "rgba(255,181,71,0.2)", sweep: o.alarm ? "255,90,42" : "255,181,71",
-        wall: "#ffd9a0", crumb: s.phase === "mapping" ? "rgba(255,220,140,0.6)" : "rgba(255,181,71,0.18)", me: "#ffd9a0", guest: "#ff3a1a",
+        crumb: s.phase === "mapping" ? "rgba(255,220,140,0.6)" : "rgba(255,181,71,0.18)", me: "#ffd9a0", guest: "#ff3a1a",
       }
     : {
         bg: "rgba(10,14,8,0.72)", ring: "rgba(190,220,150,0.5)", grid: "rgba(190,220,150,0.18)", sweep: "160,255,120",
-        wall: "#f2e9c9", crumb: s.phase === "mapping" ? "rgba(127,216,255,0.55)" : "rgba(190,220,150,0.16)", me: "#f2e9c9", guest: "#ff3d8f",
+        crumb: s.phase === "mapping" ? "rgba(127,216,255,0.55)" : "rgba(190,220,150,0.16)", me: "#f2e9c9", guest: "#ff3d8f",
       };
   const range = Math.round((v.radarBoost ? 60 : 30) * Math.max(scaleOf(s.settings.radius), 0.4));
   const sweep = (t * 180) % 360; // degrees, screen-relative (0 = up)
@@ -1006,26 +1006,7 @@ export function drawRadar(v: View, o?: { ctx: CanvasRenderingContext2D; cx: numb
       const q = toScreen(cr[0], cr[1]);
       if (q.x * q.x + q.y * q.y < R * R) ctx.fillRect(q.x - 1.5, q.y - 1.5, 3, 3);
     }
-  }
-  if (s.walls?.length) {
-    // marked walls: solid lines
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(0, 0, R, 0, Math.PI * 2);
-    ctx.clip();
-    ctx.strokeStyle = P.wall;
-    ctx.lineWidth = 2.5;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    for (const w of s.walls) {
-      const a = toScreen(w[0], w[1]), b = toScreen(w[2], w[3]);
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-    }
-    ctx.stroke();
-    ctx.restore();
-  }
-  if (!s.crumbs.length) {
+  } else {
     const c = toScreen(0, 0);
     ctx.strokeStyle = "rgba(255,90,90,0.55)";
     ctx.setLineDash([4, 4]);

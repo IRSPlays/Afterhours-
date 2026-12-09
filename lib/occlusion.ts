@@ -5,15 +5,11 @@
 //    behind it, so that part is cut out. Real walls, pillars, slides, people: it all works, and
 //    the monster can be half hidden (peeking out from a doorway).
 //
-// 2. MARKED WALLS (any mode): while mapping, players mark walls (stand facing it, tap, walk along it,
-//    tap again). Those are exact lines, saved with the map. The 3D layer turns them into invisible
-//    wall panels, so a monster is cut off exactly at a wall's edge, like real occlusion.
-//
-// 3. THE WALKED MAP (no walls marked, no depth): you walked everywhere you can go, so a big patch
+// 2. THE WALKED MAP (step tracking, or no depth): you walked everywhere you can go, so a big patch
 //    nobody walked is probably something solid (a wall, a play structure, a counter). If the straight
 //    line from you to a monster crosses such a patch, the monster fades out. Whole-monster only, and
 //    only as good as the map: walk the whole floor and it's right most of the time.
-import type { Crumb, Wall } from "./types";
+import type { Crumb } from "./types";
 import type { DepthGrid } from "./xr";
 
 // ---------------------------------------------------------------- settings
@@ -38,39 +34,7 @@ export const occlusion = {
   },
 };
 
-// ---------------------------------------------------------------- 2. marked walls
-
-/** Do segments a→b and the wall cross? */
-function crosses(ax: number, ay: number, bx: number, by: number, w: Wall) {
-  const [cx, cy, dx, dy] = w;
-  const r1 = bx - ax, r2 = by - ay, s1 = dx - cx, s2 = dy - cy;
-  const den = r1 * s2 - r2 * s1;
-  if (Math.abs(den) < 1e-9) return false; // parallel
-  const qx = cx - ax, qy = cy - ay;
-  const t = (qx * s2 - qy * s1) / den;
-  const u = (qx * r2 - qy * r1) / den;
-  return t > 0 && t < 1 && u >= -0.05 && u <= 1.05; // walls reach a touch past their ends: no gaps at corners
-}
-
-/** Is there a marked wall between `a` and `b`? */
-export function wallBlocked(walls: Wall[] | undefined, a: { x: number; y: number }, b: { x: number; y: number }) {
-  if (!walls?.length) return false;
-  for (const w of walls) if (crosses(a.x, a.y, b.x, b.y, w)) return true;
-  return false;
-}
-
-/** Marked walls if there are any, else the walked-map guess. */
-export function losBlocked(s: { walls?: Wall[]; crumbs: Crumb[] }, a: { x: number; y: number }, b: { x: number; y: number }) {
-  return s.walls?.length ? wallBlocked(s.walls, a, b) : mapBlocked(s.crumbs, a, b);
-}
-
-/** A wall point `d` metres in front of someone facing `heading` (0 = +y, clockwise). */
-export const ahead = (x: number, y: number, heading: number, d: number) => {
-  const h = (heading * Math.PI) / 180;
-  return { x: x + Math.sin(h) * d, y: y + Math.cos(h) * d };
-};
-
-// ---------------------------------------------------------------- 3. walked map line of sight
+// ---------------------------------------------------------------- 2. walked map line of sight
 
 /** Farther than this from every walked spot = "nobody could walk here" (crumbs are ~0.9–1.4 m apart). */
 const GAP = 1.8;

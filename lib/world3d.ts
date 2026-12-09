@@ -217,12 +217,6 @@ export class World3D {
   private coins: THREE.InstancedMesh;
   private coinShadows: THREE.InstancedMesh;
   private poopers = new Map<string, { p: Pooper; seen: number; px: number; py: number }>();
-  // Marked walls as invisible panels drawn first: they fill the depth buffer, so anything behind a
-  // wall fails the depth test and is cut off exactly at the wall's edge (see lib/occlusion.ts).
-  private walls = new THREE.Group();
-  private wallKey = "";
-  private wallMat = new THREE.MeshBasicMaterial({ color: "#ffb547", side: THREE.DoubleSide, transparent: true, opacity: 0.16, depthWrite: true });
-  private wallGeo = new THREE.PlaneGeometry(1, 1);
   private jumpP: Pooper | null = null;
   private blurMat: THREE.MeshBasicMaterial;
   private blurScene = new THREE.Scene();
@@ -297,7 +291,6 @@ export class World3D {
     this.ground.receiveShadow = true;
     this.ground.visible = !low;
     this.scene.add(this.ground);
-    this.scene.add(this.walls);
 
     this.blobMat = new THREE.MeshBasicMaterial({ map: blobTex(), transparent: true, depthWrite: false, opacity: 0.8 });
 
@@ -591,31 +584,6 @@ export class World3D {
     const kit = pooperKit(this.low);
     kit.mats.head.emissiveIntensity = F.dark ? 0.9 : 0;
 
-    // ---- marked walls
-    const ws = s.walls ?? [];
-    const wk = ws.length ? `${ws.length}:${ws[ws.length - 1].join(",")}` : "";
-    if (wk !== this.wallKey) {
-      this.wallKey = wk;
-      this.walls.clear();
-      for (const w of ws) {
-        const dx = w[2] - w[0], dy = w[3] - w[1];
-        const len = Math.hypot(dx, dy) + 0.1; // a touch longer: no light gap at corners
-        const m = new THREE.Mesh(this.wallGeo, this.wallMat);
-        m.scale.set(len, 4, 1); // from below the floor to well above a monster's head
-        m.position.set((w[0] + w[2]) / 2, 1.5, -(w[1] + w[3]) / 2);
-        m.rotation.y = Math.atan2(dy, dx);
-        m.renderOrder = -10;
-        this.walls.add(m);
-      }
-    }
-    // the scene is centred on you: shift the walls (kept in park coordinates) by where you are
-    this.walls.position.set(-me.x, 0, me.y);
-    const showWalls = s.phase === "mapping"; // faint amber panels while marking, invisible after
-    this.walls.visible = occlusion.on || showWalls;
-    this.wallMat.colorWrite = showWalls;
-    this.wallMat.opacity = showWalls ? 0.16 : 1;
-    this.wallMat.transparent = showWalls;
-
     // ---- coins (instanced)
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), scl = new THREE.Vector3();
     const up = new THREE.Vector3(0, 1, 0);
@@ -728,8 +696,7 @@ export class World3D {
         const root = e.p.root;
         // hidden behind something solid on the walked map (a wall, a structure): see lib/occlusion.ts
         const close = d < 3 || mo.grab > 0;
-        // with marked walls, the invisible panels already cut it off exactly: no need to hide it whole
-        const vis = close || !occlusion.on || ws.length ? 1 : mapVisibility(mo.id, mapBlocked(s.crumbs, me, at), dt);
+        const vis = close || !occlusion.on ? 1 : mapVisibility(mo.id, mapBlocked(s.crumbs, me, at), dt);
         root.visible = vis > 0.5;
         root.position.set(x, at.z ?? 0, z);
         const toCam = Math.atan2(-x, -z);

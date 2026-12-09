@@ -162,7 +162,7 @@ export class Session {
     const saved = this.settings.layout === "map" && plan.mode === "saved" && plan.id ? getMap(plan.id) : null;
     if (saved) markPlayed(saved.id);
     this.savedMap = saved ? saved.id : null;
-    this.state = createGame(this.settings, this.lobby, saved?.crumbs, saved?.walls);
+    this.state = createGame(this.settings, this.lobby, saved?.crumbs);
     this.lastSeq = this.state.seq;
     this.host?.broadcast({ type: "start", origin, move, state: this.state });
     this.timers.push(setInterval(() => this.hostTick(), 100));
@@ -209,7 +209,7 @@ export class Session {
     } else if (m.type === "snap") {
       if (!this.inputOn) return; // wait for "start" (it sets everything up); a snap can arrive first
       const crumbs = m.state.crumbs ?? this.state?.crumbs ?? [];
-      this.state = { ...m.state, crumbs, walls: m.state.walls ?? this.state?.walls ?? [] };
+      this.state = { ...m.state, crumbs };
       this.drainEvents();
     } else if (m.type === "kick") {
       this.kickReason = m.reason;
@@ -228,7 +228,7 @@ export class Session {
     const s = this.state;
     if (!s || !this.isAuthority || this.savedMap !== null) return;
     const p = this.mapPlan;
-    const m = saveMap(p.name, p.spot, s.crumbs, s.walls, p.id ?? undefined);
+    const m = saveMap(p.name, p.spot, s.crumbs, p.id ?? undefined);
     this.savedMap = m ? m.id : false;
   }
 
