@@ -299,7 +299,6 @@ function drawDoor(v: View, x: number, y: number, s: number, unlocked: boolean, n
     ctx.stroke();
   }
   ctx.restore();
-  label(v, x, y - h - s * 0.12, `${name} · ${Math.round(d)}m${unlocked ? " · SAFE" : ` · 🔒${cost}`}`, unlocked ? "#ffd58a" : "#f2e9c9", 15, Math.max(0.6, l));
 }
 
 function drawBooth(v: View, x: number, y: number, s: number, t: number, d: number, l: number) {
@@ -344,7 +343,6 @@ function drawBooth(v: View, x: number, y: number, s: number, t: number, d: numbe
   ctx.textAlign = "center";
   ctx.fillText("PRIZES", 0, -h * 0.5);
   ctx.restore();
-  label(v, x, y - h - s * 0.08, `PRIZE BOOTH · ${Math.round(d)}m · 3◎`, "#ffd94a", 15, Math.max(0.6, l));
 }
 
 function drawExit(v: View, x: number, y: number, s: number, t: number, d: number) {
@@ -372,7 +370,6 @@ function drawExit(v: View, x: number, y: number, s: number, t: number, d: number
   ctx.textBaseline = "middle";
   ctx.fillText("EXIT", 0, -h * 1.12);
   ctx.restore();
-  label(v, x, y - h * 1.3, `EXIT · ${Math.round(d)}m`, "#7dffa8", 17);
 }
 
 export interface GuestLook {
@@ -728,7 +725,7 @@ export function drawWorld(v: View) {
         ctx.save();
         ctx.globalAlpha = it.kind === "ticket" ? 1 : fade(p.d) * smooth(range, range * 0.75, p.d);
         if (v.three) {
-          if (it.kind === "ticket") label(v, p.x, p.y - Math.max(p.size, 26) * 1.8, `GOLDEN TICKET · ${Math.round(p.d)}m`, "#ffd54a", 15);
+          // the 3D layer draws it
         } else if (it.kind === "ticket") {
           // pillar of light so you can find it across the park
           const g = ctx.createLinearGradient(0, 0, 0, p.y);
@@ -738,7 +735,6 @@ export function drawWorld(v: View) {
           const bw = Math.max(6, p.size * 0.5);
           ctx.fillRect(p.x - bw / 2, 0, bw, p.y);
           drawTicket(ctx, p.x, p.y, Math.max(p.size, 26), t);
-          label(v, p.x, p.y - Math.max(p.size, 26) * 1.8, `GOLDEN TICKET · ${Math.round(p.d)}m`, "#ffd54a", 15);
         } else if (it.kind === "battery") drawBattery(ctx, p.x, p.y, Math.max(p.size, 12), t, l);
         else drawCoin(ctx, p.x, p.y, Math.max(p.size, 9), t, l, big);
         ctx.restore();
@@ -749,27 +745,18 @@ export function drawWorld(v: View) {
   for (const r of s.rooms) {
     const p = project(v, r, 2.2);
     if (!p.visible || p.d > 90) continue;
-    if (v.three) {
-      const l = r.unlocked ? 1 : lightAt(v, p.rel, p.d) + 0.25;
-      list.push({ d: p.d, draw: () => label(v, p.x, p.y - p.size * 1.12, `${r.name} · ${Math.round(p.d)}m${r.unlocked ? " · SAFE" : ` · 🔒${r.cost}`}`, r.unlocked ? "#ffd58a" : "#f2e9c9", 15, Math.max(0.6, l)) });
-      continue;
-    }
+    if (v.three) continue;
     list.push({ d: p.d, draw: () => drawDoor(v, p.x, p.y, Math.max(p.size, 34), r.unlocked, r.name, r.cost, p.d, r.unlocked ? 1 : lightAt(v, p.rel, p.d) + 0.25) });
   }
   for (const b of s.booths) {
     const p = project(v, b, 2.4);
     if (!p.visible || p.d > 90) continue;
-    if (v.three) {
-      const l = lightAt(v, p.rel, p.d) + 0.3;
-      list.push({ d: p.d, draw: () => label(v, p.x, p.y - p.size * 1.12, `PRIZE BOOTH · ${Math.round(p.d)}m · 3◎`, "#ffd94a", 15, Math.max(0.6, l)) });
-      continue;
-    }
+    if (v.three) continue;
     list.push({ d: p.d, draw: () => drawBooth(v, p.x, p.y, Math.max(p.size, 36), t, p.d, lightAt(v, p.rel, p.d) + 0.3) });
   }
   if (s.exit) {
     const p = project(v, s.exit, 2.6);
-    if (p.visible && v.three) list.push({ d: p.d, draw: () => label(v, p.x, p.y - p.size * 1.25, `EXIT · ${Math.round(p.d)}m`, "#7dffa8", 17) });
-    else if (p.visible) list.push({ d: p.d, draw: () => drawExit(v, p.x, p.y, Math.max(p.size, 40), t, p.d) });
+    if (p.visible && !v.three) list.push({ d: p.d, draw: () => drawExit(v, p.x, p.y, Math.max(p.size, 40), t, p.d) });
   }
   for (const dcy of s.decoys) {
     const p = project(v, dcy, 0.6);
@@ -777,10 +764,7 @@ export function drawWorld(v: View) {
     list.push({
       d: p.d,
       draw: () => {
-        if (v.three) {
-          label(v, p.x, p.y - Math.max(p.size, 18) * 1.6, "PARTY POPPER", "#ff9fd0", 14);
-          return;
-        }
+        if (v.three) return;
         ctx.save();
         drawPopperProp(ctx, p.x, p.y, Math.max(p.size, 18), t);
         for (let i = 0; i < 8; i++) {
@@ -789,7 +773,6 @@ export function drawWorld(v: View) {
           ctx.fillRect(p.x + Math.cos(a) * p.size * 0.6, p.y - p.size + Math.sin(a * 1.3) * p.size * 0.6, 5, 5);
         }
         ctx.restore();
-        label(v, p.x, p.y - p.size * 1.6, "PARTY POPPER", "#ff9fd0", 14);
       },
     });
   }
@@ -811,10 +794,7 @@ export function drawWorld(v: View) {
       list.push({
         d: p.d,
         draw: () => {
-          if (v.three) {
-            if (p.d < 14 && l > 0.3) label(v, p.x, p.y - p.size * 1.12, `${m.name} · ${Math.round(p.d)}m`, "#ff6fb5", 14);
-            return;
-          }
+          if (v.three) return;
           ctx.save();
           ctx.globalAlpha = fade(p.d);
           drawGuest(ctx, p.x, p.y, p.size, {
@@ -822,7 +802,6 @@ export function drawWorld(v: View) {
             hunting: m.state === "hunt", moving: m.state !== "lit", tint: m.tint, seed: m.id.charCodeAt(1),
           });
           ctx.restore();
-          if (p.d < 14 && l > 0.3) label(v, p.x, p.y - p.size * 1.3, `${m.name} · ${Math.round(p.d)}m`, "#ff6fb5", 14);
         },
       });
     }
