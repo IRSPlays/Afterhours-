@@ -37,6 +37,12 @@ export class Sensors {
   gyroHeading = 0;
   rawGyro = 0;
   gyro = false;
+  /** gyro − compass, slowly filtered: compass gives the absolute direction, gyro the fast, steady motion. */
+  compassOffset = 0;
+  private offsetInit = false;
+  /** Raw gyro Euler angles with timestamps, so the drawing can be delayed to match camera lag. */
+  private hist: { t: number; a: number; b: number; g: number }[] = [];
+  cameraLagMs = 70;
   pitch = 0; // degrees above horizon the camera is looking
   compass = false;
   private hasAbsolute = false;
@@ -167,6 +173,13 @@ export class Sensors {
         this.rawGyro = (compassFromEuler(ev.alpha ?? 0, ev.beta ?? 90, ev.gamma ?? 0) + orient + 360) % 360;
         if (!this.gyro) this.gyroHeading = this.rawGyro;
         this.gyro = true;
+        this.hist.push({ t: performance.now(), a: ev.alpha ?? 0, b: ev.beta ?? 90, g: ev.gamma ?? 0 });
+        if (this.hist.length > 40) this.hist.shift();
+        if (this.compass) {
+          const target = (this.rawGyro - this.rawHeading + 360) % 360;
+          this.compassOffset = this.offsetInit ? lerpAngle(this.compassOffset, target, 0.02) : target;
+          this.offsetInit = true;
+        }
         if (!this.compass) this.pitch = clamp((ev.beta ?? 90) - 90, -60, 60);
       }
     };
@@ -195,6 +208,15 @@ export class Sensors {
   update(dt: number) {
     this.heading = lerpAngle(this.heading, this.rawHeading, Math.min(1, dt * 8));
     this.gyroHeading = lerpAngle(this.gyroHeading, this.rawGyro, Math.min(1, dt * 15));
+  }
+
+  /** Gyro orientation as it was `cameraLagMs` ago (the camera picture is that old). */
+  eulerDelayed() {
+    const h = this.hist;
+    if (!h.length) return null;
+    const want = performance.now() - this.cameraLagMs;
+    for (let i = h.length - 1; i >= 0; i--) if (h[i].t <= want) return h[i];
+    return h[0];
   }
 
   /** Release the camera (WebXR needs it for itself). */

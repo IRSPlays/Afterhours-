@@ -4,13 +4,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Sound } from "@/lib/audio";
 import { BATTERY_MAX, ESCAPE_TIME, REVIVE_COST, ROOM_MAX, scaleOf } from "@/lib/config";
 import { angleDiff, bearing, clamp, dist, toLocal } from "@/lib/geo";
-import { burstConfetti, drawBackdrop, drawWorld, floatText, project, type Fonts, type Particle, type View } from "@/lib/render";
+import { burstConfetti, orientationProjector, drawBackdrop, drawWorld, floatText, project, type Fonts, type Particle, type View } from "@/lib/render";
 import type { Sensors } from "@/lib/sensors";
 import type { Session } from "@/lib/session";
 import { availableAction } from "@/lib/sim";
 import type { GameEvent, GameState, Phase } from "@/lib/types";
 import { enableSensors } from "./Lobby";
 import { XRTracker, xrSupported } from "@/lib/xr";
+import { perf, setLow } from "@/lib/perf";
 
 /** Visible horizontal FOV of a camera feed shown with object-fit: cover. */
 function coverFov(v: HTMLVideoElement | null, w: number, h: number) {
@@ -43,6 +44,7 @@ interface Hud {
   roomLeft: number;
   connected: boolean;
   accuracy: number;
+  xrLost: boolean;
 }
 
 interface Card { id: number; kind: string; title: string; sub?: string; tag?: string; dur: number }
@@ -103,6 +105,8 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
     setToasts((ts) => [...ts.slice(-3), { id, text, color }]);
     setTimeout(() => setToasts((ts) => ts.filter((t) => t.id !== id)), 2900);
   }, []);
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
   const showCard = useCallback((c: Omit<Card, "id">) => {
     const id = ++uid;
     setCard({ ...c, id });
@@ -317,12 +321,14 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       const xrOn = !!X?.active;
       const stepLike = !xrOn && (session.move === "steps" || session.move === "ar");
       let heading: number, pitch: number;
+      let projYaw: number | null = null; // non-null = draw with the full-orientation camera projection
       if (xrOn) {
         // Real AR tracking: exact position and direction straight from the camera.
         const wv = X!.world();
         heading = wv.heading;
         pitch = wv.pitch ?? 0;
-        if (X!.cal) {
+        // Only trust position while ARCore is really tracking; otherwise the world would follow you.
+        if (X!.cal && X!.tracking) {
           L.x = L.tx = wv.x;
           L.y = L.ty = wv.y;
         }
@@ -331,6 +337,13 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
         const base = sensors.gyro ? sensors.gyroHeading : sensors.compass ? sensors.heading : L.simHeading;
         heading = (base - yaw.current + 720) % 360;
         pitch = sensors.pitch;
+        if (sensors.gyro) projYaw = yaw.current;
+      } else if (!session.simulated && sensors.gyro) {
+        // GPS mode: gyro for smooth, lag-free turning, corrected by the compass for true north
+        const off = sensors.compass ? sensors.compassOffset : 0;
+        heading = (sensors.gyroHeading - off + 720) % 360;
+        pitch = sensors.pitch;
+        projYaw = off;
       } else {
         heading = sensors.compass ? sensors.heading : L.simHeading;
         pitch = sensors.compass ? sensors.pitch : 0;
@@ -419,16 +432,19 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
         const w = el.clientWidth, h = el.clientHeight;
         let beam = flashOn ? Math.min(w, h) * 0.62 : 0;
         if (flashOn && battery < 20 && Math.random() < 0.15) beam *= 0.3 + Math.random() * 0.5;
-        el.style.setProperty("--beam", `${beam}px`);
-        el.style.setProperty("--danger", danger.toFixed(2));
-        el.style.setProperty("--static", (danger * 0.35 + (s.phase === "flicker" ? Math.random() * 0.15 : 0)).toFixed(2));
+        const css = (k: string, v: string) => {
+          if (el.style.getPropertyValue(k) !== v) el.style.setProperty(k, v);
+        };
+        css("--beam", `${Math.round(beam / 4) * 4}px`);
+        css("--danger", danger.toFixed(1));
+        css("--static", perf.low ? "0" : (danger * 0.35 + (s.phase === "flicker" ? Math.random() * 0.15 : 0)).toFixed(2));
         el.classList.toggle("phase-dark", dark);
         el.classList.toggle("phase-flicker", s.phase === "flicker");
         el.classList.toggle("flash-on", flashOn);
       }
 
       // --- canvases
-      const dpr = Math.min(2, devicePixelRatio || 1);
+      const dpr = perf.low ? 1 : Math.min(2, devicePixelRatio || 1);
       const w = innerWidth, h = innerHeight;
       view.current = { w, h, heading, pitch };
       for (const c of [fx.current, bg.current]) {
@@ -447,11 +463,19 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         if (jump.current && now - jump.current.at > 1.7) jump.current = null;
         const fov = coverFov(video.current, w, h);
+        const hf = fov > 20 && fov < 120 ? fov * fovZoom.current : 0;
+        const eu = projYaw !== null && sensors.stream ? sensors.eulerDelayed() : null;
+        const proj = xrOn
+          ? X!.cal && X!.tracking
+            ? (gx: number, gy: number, hm: number) => X!.project(gx, gy, hm, w, h)
+            : () => null // tracking lost: hide the world rather than let it drift
+          : eu
+            ? orientationProjector(eu, projYaw!, { x: L.x, y: L.y }, w, h, hf)
+            : undefined;
         drawWorld({
           ctx, w, h, t: now, heading, pitch, me: { x: L.x, y: L.y }, myId: session.myId, s, dark, flashOn,
           fonts: fonts.current, particles: particles.current, jump: jump.current, radarBoost: (me?.radarUntil ?? 0) > s.t,
-          bottomInset: 0, dt, hfov: fov > 20 && fov < 120 ? fov * fovZoom.current : 0,
-          xr: xrOn && X!.cal ? (gx, gy, hm) => X!.project(gx, gy, hm, w, h) : undefined,
+          bottomInset: 0, dt, hfov: hf, xr: proj,
         });
       }
 
@@ -476,7 +500,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       }
 
       // --- HUD (10 Hz)
-      if (nowMs - hudAt > 100 && me) {
+      if (nowMs - hudAt > (perf.low ? 200 : 100) && me) {
         hudAt = nowMs;
         const hs = { ...s, players: { ...s.players, [me.id]: { ...me, x: L.x, y: L.y } } };
         let signal: number | null = null;
@@ -506,14 +530,35 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           roomLeft: Math.max(0, ROOM_MAX - me.roomTime),
           connected: session.connected,
           accuracy: sensors.accuracy,
+          xrLost: !!xr.current?.active && !!xr.current.cal && !xr.current.tracking,
         });
       }
     };
     tickRef.current = tick;
     // the browser's frame loop; while AR runs, the AR session drives tick() instead
+    // Frame-rate watchdog: if the first seconds run slowly, switch to LOW graphics by itself
+    // (unless the player picked a setting in the menu). LOW also caps drawing at 30 fps.
+    let lastDraw = 0, frames = 0, watchStart = 0, watched = false;
     const loop = (ms: number) => {
       raf = requestAnimationFrame(loop);
-      if (!xr.current?.active) tick(ms);
+      if (xr.current?.active) return;
+      if (perf.low && ms - lastDraw < 30) return;
+      lastDraw = ms;
+      tick(ms);
+      if (!watched) {
+        if (!watchStart) watchStart = ms + 1500; // ignore start-up hiccups
+        else if (ms > watchStart) {
+          frames++;
+          if (ms - watchStart > 3000) {
+            watched = true;
+            const fps = (frames * 1000) / (ms - watchStart);
+            if (fps < 40 && !perf.low && !perf.chosen) {
+              setLow(true, false);
+              toastRef.current(`LOW GRAPHICS ON (${Math.round(fps)} FPS) · CHANGE IN MENU`);
+            }
+          }
+        }
+      }
     };
     raf = requestAnimationFrame(loop);
     return () => {
@@ -755,7 +800,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
                   return <i key={i} className={i < lvl ? "on" : ""} style={{ height: 6 + i * 4 }} />;
                 })}
               </div>
-              COIN SENSE · {session.move === "steps" ? `${sensors.steps} STEPS` : `GPS ±${Math.round(hud.accuracy)}m`}
+              COIN SENSE · {xrState === "on" ? "AR TRACKING" : session.move === "gps" ? `GPS ±${Math.round(hud.accuracy)}m` : `${sensors.steps} STEPS`}
             </div>
           ) : (
             <>
@@ -790,6 +835,13 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
             </div>
           </button>
 
+          {hud.xrLost && (
+            <div className="oob" style={{ color: "#7fd8ff" }}>
+              TRACKING LOST
+              <br />
+              <span style={{ fontSize: 20 }}>POINT AT THE GROUND · MOVE SLOWLY</span>
+            </div>
+          )}
           {hud.oob && (
             <div className="oob">
               {session.move === "steps" ? "EDGE OF THE PARK" : "YOU'RE LEAVING THE PARK"}
@@ -949,6 +1001,25 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
                 </div>
               </div>
             )}
+            <div className="field">
+              <label>GRAPHICS · LOW = SMOOTHER ON SLOW PHONES</label>
+              <div className="seg">
+                {([[false, "HIGH"], [true, "LOW"]] as const).map(([v, l]) => (
+                  <button
+                    key={l}
+                    className={perf.low === v ? "on" : ""}
+                    onClick={() => {
+                      setLow(v);
+                      sound.click();
+                      setPaused(false);
+                      setTimeout(() => setPaused(true));
+                    }}
+                  >
+                    {l}
+                  </button>
+                ))}
+              </div>
+            </div>
             <button className="btn danger" onClick={onExit}>
               LEAVE GAME <small>{session.role === "host" ? "ENDS IT FOR ALL" : ""}</small>
             </button>
@@ -979,7 +1050,11 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
             )}
             {xrState === "starting" && <p className="tiny">STARTING AR… ALLOW THE CAMERA</p>}
             {xrState === "on" && !xr.current?.tracking && <p className="tiny warn-text">MOVE YOUR PHONE SLOWLY SIDE TO SIDE SO IT CAN SEE THE GROUND…</p>}
-            {xrState === "on" && xr.current?.tracking && <p className="tiny ok-text">✓ AR TRACKING LOCKED · CENTIMETRE ACCURACY</p>}
+            {xrState === "on" && xr.current?.tracking && <p className="tiny ok-text">✓ AR TRACKING LOCKED</p>}
+            {xrState === "on" && xr.current?.tracking && !xr.current.floorFound && (
+              <p className="tiny warn-text">NOW POINT AT THE GROUND NEAR YOUR FEET UNTIL IT&apos;S FOUND…</p>
+            )}
+            {xrState === "on" && xr.current?.floorFound && <p className="tiny ok-text">✓ GROUND FOUND · AIM AT THE LANDMARK AND CALIBRATE</p>}
             {xrState === "steps" && <p className="tiny">STEP TRACKING · GYRO + STEP COUNTER</p>}
             {(xrState === "on" || xrState === "steps") && (
               <button className="btn primary" disabled={xrState === "on" && !xr.current?.tracking} onClick={calibrate}>

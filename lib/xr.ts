@@ -49,6 +49,11 @@ export class XRTracker {
   cal: Calibration | null = null;
   tracking = false;
   domOverlay = false;
+  // Real ground height, found by hit-testing the camera ray against ARCore's detected surfaces.
+  private hitSource: XRHitTestSource | null = null;
+  private floorSamples: number[] = [];
+  floorFound = false;
+  private floorY: number | null = null;
 
   get active() {
     return !!this.session;
@@ -59,7 +64,7 @@ export class XRTracker {
     if (!xr) throw new Error("This phone's browser doesn't support AR. Use STEPS mode.");
     const session = await xr.requestSession("immersive-ar", {
       requiredFeatures: ["local"],
-      optionalFeatures: ["local-floor", "dom-overlay"],
+      optionalFeatures: ["local-floor", "dom-overlay", "hit-test"],
       domOverlay: { root: overlay },
     } as XRSessionInit);
     this.session = session;
@@ -76,6 +81,13 @@ export class XRTracker {
     } catch {
       this.space = await session.requestReferenceSpace("local");
       this.floorSpace = false;
+    }
+
+    try {
+      const viewer = await session.requestReferenceSpace("viewer");
+      this.hitSource = (await session.requestHitTestSource?.({ space: viewer })) ?? null;
+    } catch {
+      this.hitSource = null; // older Chrome: fall back to an estimated floor
     }
 
     session.addEventListener("end", () => {
@@ -98,6 +110,22 @@ export class XRTracker {
         this.pos = [m[12], m[13], m[14]];
         this.fwd = [-m[8], -m[9], -m[10]]; // camera looks down -Z
         this.viewProj = mul(view.projectionMatrix as Float32Array, view.transform.inverse.matrix as Float32Array);
+        if (this.hitSource && this.tracking) {
+          const hit = frame.getHitTestResults(this.hitSource)[0];
+          const hp = hit?.getPose(this.space!);
+          if (hp) {
+            const y = hp.transform.position.y;
+            const below = this.pos[1] - y;
+            if (below > 0.4 && below < 2.3) {
+              this.floorSamples.push(y);
+              if (this.floorSamples.length > 40) this.floorSamples.shift();
+              const sorted = [...this.floorSamples].sort((a, b) => a - b);
+              this.floorY = sorted[Math.floor(sorted.length / 2)];
+              this.floorFound = this.floorSamples.length >= 8;
+              if (this.cal && this.floorFound) this.cal.floorY += (this.floorY - this.cal.floorY) * 0.05;
+            }
+          }
+        }
       }
       onFrame(ms);
     };
@@ -111,7 +139,8 @@ export class XRTracker {
       c: [...this.pos] as V3,
       fx: this.fwd[0] / len,
       fz: this.fwd[2] / len,
-      floorY: this.floorSpace ? 0 : this.pos[1] - 1.35, // phone held at chest height
+      // best: the ground ARCore actually found; else the browser's floor; else assume chest height
+      floorY: this.floorFound && this.floorY !== null ? this.floorY : this.floorSpace ? 0 : this.pos[1] - 1.35,
     };
   }
 

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Sound } from "@/lib/audio";
+import { initPerf } from "@/lib/perf";
 import { Sensors } from "@/lib/sensors";
 import type { Session } from "@/lib/session";
 import HowTo from "./HowTo";
@@ -22,6 +23,7 @@ export default function App() {
   sessionRef.current = session;
 
   useEffect(() => {
+    initPerf();
     try {
       setName(localStorage.getItem("ah-name") || "");
     } catch {

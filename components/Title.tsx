@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { drawGuest } from "@/lib/render";
+import { perf } from "@/lib/perf";
 import type { LobbyMode } from "./Lobby";
 
 /** A guest that slowly leans into frame at the edge of the title screen, then slips away. */
@@ -13,7 +14,7 @@ function PeekingGuest() {
     let raf = 0;
     const t0 = performance.now();
     const frame = (now: number) => {
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const dpr = perf.low ? 1 : Math.min(2, window.devicePixelRatio || 1);
       const w = innerWidth, h = innerHeight;
       if (c.width !== w * dpr) {
         c.width = w * dpr;

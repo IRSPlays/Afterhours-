@@ -3,6 +3,7 @@
 import { HFOV, LIGHT_CONE, POP_TIME, VIEW_DIST, GRAB_TIME, scaleOf } from "./config";
 import { angleDiff, bearing, dist, type Vec } from "./geo";
 import type { GameState, Monster } from "./types";
+import { perf } from "./perf";
 
 export interface Particle {
   x: number; y: number; vx: number; vy: number; life: number; max: number;
@@ -30,6 +31,36 @@ export interface View {
   hfov: number;
   /** Real AR: project a world point h metres above ground to the screen. */
   xr?: (gx: number, gy: number, h: number) => { x: number; y: number } | null;
+}
+
+/**
+ * True camera projection for phones without WebXR: uses the full device rotation (turn, tilt and roll)
+ * and a pinhole camera model, so objects stay put on the camera picture instead of sliding.
+ * yaw = rotation from the game frame to the gyro frame (degrees); eye = phone height above ground.
+ */
+export function orientationProjector(
+  e: { a: number; b: number; g: number }, yaw: number, me: Vec, w: number, h: number, hfov: number, eye = 1.4,
+) {
+  const r = Math.PI / 180;
+  const cA = Math.cos(e.a * r), sA = Math.sin(e.a * r);
+  const cB = Math.cos(e.b * r), sB = Math.sin(e.b * r);
+  const cG = Math.cos(e.g * r), sG = Math.sin(e.g * r);
+  // W3C DeviceOrientation: R = Rz(alpha) · Rx(beta) · Ry(gamma); columns = device axes in earth frame
+  const R00 = cA * cG - sA * sB * sG, R01 = -cB * sA, R02 = cG * sA * sB + cA * sG;
+  const R10 = cG * sA + cA * sB * sG, R11 = cA * cB, R12 = sA * sG - cA * cG * sB;
+  const R20 = -cB * sG, R21 = sB, R22 = cB * cG;
+  const cy = Math.cos(yaw * r), sy = Math.sin(yaw * r);
+  const f = w / 2 / Math.tan(((hfov || HFOV) / 2) * r);
+  return (gx: number, gy: number, hm: number) => {
+    const dx = gx - me.x, dy = gy - me.y;
+    const east = dx * cy + dy * sy, north = -dx * sy + dy * cy, up = hm - eye;
+    const x = R00 * east + R10 * north + R20 * up;
+    const y = R01 * east + R11 * north + R21 * up;
+    const z = R02 * east + R12 * north + R22 * up;
+    const depth = -z; // the camera looks out of the back of the phone (−z)
+    if (depth < 0.15) return null;
+    return { x: w / 2 + (f * x) / depth, y: h / 2 - (f * y) / depth };
+  };
 }
 
 // Network snapshots arrive ~10x a second; glide other players and guests between them.
@@ -92,6 +123,7 @@ function lightAt(v: View, rel: number, d: number) {
 // ---------------------------------------------------------------- sprites
 
 function glow(ctx: CanvasRenderingContext2D, color: string, blur: number) {
+  if (perf.low) return; // shadowBlur is the single most expensive canvas operation on phones
   ctx.shadowColor = color;
   ctx.shadowBlur = blur;
 }
@@ -753,6 +785,7 @@ function drawParticles(v: View) {
 
 export function burstConfetti(particles: Particle[], x: number, y: number, n = 80, spread = 9) {
   const colors = ["#ff4fa3", "#3fd0ff", "#ffd23f", "#7dffa8", "#c39bff", "#ffffff"];
+  if (perf.low) n = Math.ceil(n / 3);
   for (let i = 0; i < n; i++) {
     const a = Math.random() * Math.PI * 2;
     const sp = Math.random() * spread;
