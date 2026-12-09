@@ -32,6 +32,12 @@ export class Session {
   }
   code = "";
   connected = true;
+  /** lost the host and trying to get back (clients) */
+  reconnecting = false;
+  /** why the host turned us away, if it did */
+  kickReason: string | null = null;
+  private lastTickAt = 0;
+  private crumbsSent = -1;
   host?: HostNet;
   client?: ClientNet;
 
@@ -82,8 +88,15 @@ export class Session {
     s.client = net;
     s.code = code.toUpperCase();
     net.onMsg = (m) => s.onHostMsg(m);
-    net.onClose = () => {
+    net.onDrop = (retrying) => {
       s.connected = false;
+      s.reconnecting = retrying;
+      s.onChange();
+    };
+    net.onBack = () => {
+      s.connected = true;
+      s.reconnecting = false;
+      net.send({ type: "hello", id: s.myId, name }); // the host puts us back in (same player id)
       s.onChange();
     };
     net.send({ type: "hello", id: s.myId, name });
@@ -151,10 +164,20 @@ export class Session {
     const s = this.state;
     if (!s) return;
     applyInput(s, this.myId, this.pos.x, this.pos.y, this.heading, this.flash, this.pos.z);
-    step(s, 0.1);
+    // Real elapsed time (capped): browsers slow timers down, and the game clock shouldn't crawl.
+    const now = performance.now();
+    const dt = this.lastTickAt ? Math.min(0.5, Math.max(0.02, (now - this.lastTickAt) / 1000)) : 0.1;
+    this.lastTickAt = now;
+    step(s, dt);
     this.drainEvents();
     this.tick++;
-    this.host?.broadcast({ type: "snap", state: s });
+    // The walked map is big and rarely changes: send it only while mapping, when it changed,
+    // and every few seconds as a safety net. Clients keep their copy.
+    const sendCrumbs = s.phase === "mapping" || s.crumbs.length !== this.crumbsSent || this.tick % 30 === 0;
+    if (sendCrumbs) this.crumbsSent = s.crumbs.length;
+    const { crumbs, ...rest } = s;
+    this.host?.broadcast({ type: "snap", state: sendCrumbs ? s : rest }, true);
+    void crumbs;
   }
 
   // ------------------------------------------------------------ client side
@@ -176,10 +199,13 @@ export class Session {
       this.onChange();
     } else if (m.type === "snap") {
       if (!this.inputOn) return; // wait for "start" (it sets everything up); a snap can arrive first
-      this.state = m.state;
+      const crumbs = m.state.crumbs ?? this.state?.crumbs ?? [];
+      this.state = { ...m.state, crumbs };
       this.drainEvents();
     } else if (m.type === "kick") {
+      this.kickReason = m.reason;
       this.connected = false;
+      this.client?.destroy();
       this.onChange();
     }
   }

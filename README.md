@@ -37,6 +37,13 @@ Multiplayer is peer-to-peer (WebRTC). The free PeerJS cloud server introduces th
 To self-host matchmaking, run `npx peerjs --port 9000` somewhere, then set `NEXT_PUBLIC_PEER_HOST`, `NEXT_PUBLIC_PEER_PORT`,
 `NEXT_PUBLIC_PEER_SECURE` before building.
 
+If phones are on **different networks** (one on 4G, others on the venue Wi-Fi) and can't connect, add your own TURN server
+(for example a free Metered or Cloudflare TURN account) in Vercel's environment variables: `NEXT_PUBLIC_TURN_URL`
+(comma-separated `turn:` URLs), `NEXT_PUBLIC_TURN_USER`, `NEXT_PUBLIC_TURN_PASS`. Easiest is to put every phone on the same Wi-Fi.
+
+Connections heal themselves: a phone that drops out (screen off, Wi-Fi blip) reconnects on its own and keeps its player;
+the host's room code re-registers if its internet hiccups. **The host's phone runs the game**: keep it on the game screen.
+
 To try it on a computer, run `npm install && npm run dev`, then choose PLAY ALONE → TEST ON A COMPUTER.
 Move with WASD, turn with the arrow keys or by dragging, and press F for the flashlight.
 

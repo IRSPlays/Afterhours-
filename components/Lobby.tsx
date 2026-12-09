@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Sound } from "@/lib/audio";
 import { PACES, type MoveMode, type PaceKey } from "@/lib/config";
+import { useWakeLock } from "@/lib/wakelock";
 import type { Sensors } from "@/lib/sensors";
 import { Session } from "@/lib/session";
 
@@ -62,6 +63,7 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState("");
   const [enabled, setEnabled] = useState(false);
+  useWakeLock(); // the host's phone must not lock while people join with the code
   const [move, setMove] = useState<MoveMode>("steps");
   const [height, setHeight] = useState(() => sensors.height);
   const [sens, setSens] = useState(() => sensors.stepSensitivity);
@@ -204,7 +206,14 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
           <div className="panel">
             <h3>{session.role === "host" ? "ROOM CODE · TELL YOUR TEAM" : "CONNECTED TO ROOM"}</h3>
             <div className="code-big">{session.code}</div>
-            {!session.connected && <div className="err">Lost connection to the host.</div>}
+            {session.role === "host" && session.host && !session.host.online && (
+              <div className="err">Room offline for a moment (internet hiccup) · reconnecting… keep this screen open.</div>
+            )}
+            {!session.connected && (
+              <div className="err">
+                {session.kickReason ?? (session.reconnecting ? "Lost the host · reconnecting…" : "Lost connection to the host. Go back and join again.")}
+              </div>
+            )}
             <div className="roster">
               {lobby.map((p) => (
                 <div className="roster-row" key={p.id} style={{ color: p.color }}>

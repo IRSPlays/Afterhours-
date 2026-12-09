@@ -154,12 +154,14 @@ export interface LobbyPlayer {
 export type ClientMsg =
   | { type: "hello"; id: string; name: string }
   | { type: "in"; x: number; y: number; z: number; heading: number; flash: boolean }
-  | { type: "act"; a: ActionKind; id?: string };
+  | { type: "act"; a: ActionKind; id?: string }
+  | { type: "ping" };
 
 export type HostMsg =
   | { type: "lobby"; players: LobbyPlayer[]; settings: Settings }
   | { type: "start"; origin: LatLon | null; move: MoveMode; state: GameState }
-  | { type: "snap"; state: GameState }
+  /** crumbs are left out of most snapshots once mapping is over (the client keeps its copy) */
+  | { type: "snap"; state: Omit<GameState, "crumbs"> & { crumbs?: GameState["crumbs"] } }
   | { type: "kick"; reason: string };
 
 export type ActionKind = "unlock" | "booth" | "popper" | "revive" | "finishmap";

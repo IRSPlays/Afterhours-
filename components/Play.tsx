@@ -13,6 +13,7 @@ import type { GameEvent, GameState, Phase } from "@/lib/types";
 import { enableSensors } from "./Lobby";
 import { XRTracker, xrSupported } from "@/lib/xr";
 import { perf, setLow } from "@/lib/perf";
+import { useWakeLock } from "@/lib/wakelock";
 
 /** Visible horizontal FOV of a camera feed shown with object-fit: cover. */
 function coverFov(v: HTMLVideoElement | null, w: number, h: number) {
@@ -44,6 +45,11 @@ interface Hud {
   safe: string | null;
   roomLeft: number;
   connected: boolean;
+  reconnecting: boolean;
+  /** client: the host's game clock stopped (host phone locked / app switched) */
+  stalled: boolean;
+  /** host: room code not registered right now (new players can't join until it's back) */
+  roomOffline: boolean;
   accuracy: number;
   xrLost: boolean;
   crumbs: number;
@@ -138,33 +144,8 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
   const fovZoom = useRef(1);
 
   // Keep the screen on: you walk without touching it, and a locked phone stops sending its position
-  // (a locked HOST phone freezes the game for everyone). The lock is dropped when the tab is hidden,
-  // so ask again whenever we come back.
-  useEffect(() => {
-    type WL = { release: () => Promise<void> };
-    const nav = navigator as Navigator & { wakeLock?: { request: (t: "screen") => Promise<WL> } };
-    let lock: WL | null = null;
-    let dead = false;
-    const ask = () => {
-      if (dead || document.visibilityState !== "visible" || !nav.wakeLock) return;
-      nav.wakeLock
-        .request("screen")
-        .then((l) => {
-          if (dead) l.release().catch(() => {});
-          else lock = l;
-        })
-        .catch(() => {});
-    };
-    ask();
-    document.addEventListener("visibilitychange", ask);
-    addEventListener("pointerdown", ask, { once: true }); // some browsers want a tap first
-    return () => {
-      dead = true;
-      document.removeEventListener("visibilitychange", ask);
-      removeEventListener("pointerdown", ask);
-      lock?.release().catch(() => {});
-    };
-  }, []);
+  // (a locked HOST phone freezes the game for everyone).
+  useWakeLock();
 
   useEffect(() => {
     if (session.move === "ar") xrSupported().then((ok) => setXrState(ok ? "off" : "nosupport"));
@@ -173,7 +154,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
   const [bump, setBump] = useState(0);
 
   const flash = useRef(false);
-  const local = useRef({ x: 0, y: 0, z: 0, simHeading: 0, joy: { x: 0, y: 0 }, gpsSeen: -1, distSeen: -1, tx: 0, ty: 0, keys: new Set<string>(), pfOn: false, drift: 0 });
+  const local = useRef({ x: 0, y: 0, z: 0, simHeading: 0, joy: { x: 0, y: 0 }, gpsSeen: -1, distSeen: -1, tx: 0, ty: 0, keys: new Set<string>(), pfOn: false, drift: 0, lastT: -1, lastTAt: 0 });
   const pf = useRef(new PathFilter());
   const calSrc = useRef<"gyro" | "compass" | "sim" | null>(null);
   const particles = useRef<Particle[]>([]);
@@ -645,6 +626,16 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           safe: room && !me.roomKicked && dark ? room.name : null,
           roomLeft: Math.max(0, ROOM_MAX - me.roomTime),
           connected: session.connected,
+          reconnecting: session.reconnecting,
+          stalled: (() => {
+            if (session.isAuthority) return false;
+            if (s.t !== L.lastT) {
+              L.lastT = s.t;
+              L.lastTAt = now;
+            }
+            return session.connected && now - L.lastTAt > 2.5;
+          })(),
+          roomOffline: !!session.host && !session.host.online,
           accuracy: sensors.accuracy,
           crumbs: s.crumbs.length,
           xrLost: !!xr.current?.active && !!xr.current.cal && !xr.current.tracking,
@@ -850,7 +841,9 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
               {hud.phase === "lights" && <span className="ph">PARK OPEN · SAFE</span>}
               {hud.phase === "flicker" && <span className="ph warn">⚠ POWER UNSTABLE</span>}
               {hud.phase === "dark" && <span className="ph bad">BLACKOUT · HIDE</span>}
-              {!hud.connected && <span className="ph bad">HOST LOST</span>}
+              {!hud.connected && <span className="ph bad">{hud.reconnecting ? "RECONNECTING…" : "HOST LOST"}</span>}
+              {hud.stalled && <span className="ph warn">HOST PAUSED · HOST: KEEP THE GAME OPEN</span>}
+              {hud.roomOffline && <span className="ph warn">ROOM OFFLINE · RECONNECTING</span>}
             </div>
           </div>
 
