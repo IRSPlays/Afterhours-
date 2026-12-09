@@ -34,6 +34,13 @@ The camera, GPS and compass only work over **HTTPS**, so deploy it before playin
      no walking, or taps **+ WALK A NEW MAP**. Maps can be renamed, walked again (the new walk replaces the old one) or
      deleted with ✕. A saved map only lines up if everyone calibrates on the same spot, aiming at the same landmark, as
      when it was walked. Clients see the map name and start spot in the lobby and on the calibration screen.
+   - **Hiding behind walls (occlusion)**: monsters disappear behind real things. In **AR tracking** on phones with the ARCore
+     Depth API, the game reads ARCore's distance to every real surface (WebXR depth sensing) and cuts out any part of a monster,
+     coin, booth or teammate that is farther away than the wall, pillar or slide in front of it, so things can peek out from behind
+     cover. Without depth (step tracking, iPhones, phones without the Depth API), the walked map is used instead: if the
+     straight line to a monster crosses at least 1 m of ground nobody walked (more than 1.8 m from any walked spot), it fades out.
+     That only works as well as the map, so walk the whole floor. Monsters within 3 m, or grabbing you, are never hidden. Toggle in the
+     pause menu: **HIDE MONSTERS BEHIND WALLS**. Code: `lib/occlusion.ts`.
    - **LAYOUT → OPEN AREA**: an empty field. Things are scattered in a circle of the chosen radius.
 
     One person taps **HOST A GAME** and reads out the 4-letter code. Everyone else taps **JOIN A GAME**.

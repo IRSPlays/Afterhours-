@@ -16,7 +16,20 @@ export interface Calibration {
 export interface Projected {
   x: number;
   y: number;
+  /** distance in front of the camera (m), comparable with the depth map */
+  z: number;
 }
+
+/** ARCore depth, resampled onto a small screen-aligned grid (metres, 0 = unknown). */
+export interface DepthGrid {
+  w: number;
+  h: number;
+  m: Float32Array;
+  at: number;
+}
+
+// Portrait-shaped grid: ~14 px cells on a 1080-wide screen, plenty for soft-edged occlusion.
+const GW = 40, GH = 72;
 
 function mul(a: Float32Array, b: Float32Array) {
   const o = new Float32Array(16);
@@ -54,6 +67,11 @@ export class XRTracker {
   private floorSamples: number[] = [];
   floorFound = false;
   private floorY: number | null = null;
+  /** real depth from ARCore (null when this phone/browser has no depth sensing) */
+  depth: DepthGrid | null = null;
+  depthSupported = false;
+  private depthEvery = 1;
+  private frameN = 0;
 
   get active() {
     return !!this.session;
@@ -64,10 +82,15 @@ export class XRTracker {
     if (!xr) throw new Error("This phone's browser doesn't support AR. Use STEPS mode.");
     const session = await xr.requestSession("immersive-ar", {
       requiredFeatures: ["local"],
-      optionalFeatures: ["local-floor", "dom-overlay", "hit-test"],
+      optionalFeatures: ["local-floor", "dom-overlay", "hit-test", "depth-sensing"],
       domOverlay: { root: overlay },
+      // ARCore Depth API: per-pixel distance to real surfaces, so walls and pillars can hide monsters.
+      // CPU access: we only sample a small grid, and our drawing isn't in the XR layer anyway.
+      depthSensing: { usagePreference: ["cpu-optimized"], dataFormatPreference: ["luminance-alpha", "float32"] },
     } as XRSessionInit);
     this.session = session;
+    const ds = session as XRSession & { depthUsage?: string; enabledFeatures?: string[] };
+    this.depthSupported = ds.depthUsage === "cpu-optimized" && (!ds.enabledFeatures || ds.enabledFeatures.includes("depth-sensing"));
     this.domOverlay = !!(session as XRSession & { domOverlayState?: unknown }).domOverlayState;
 
     const canvas = document.createElement("canvas");
@@ -110,6 +133,7 @@ export class XRTracker {
         this.pos = [m[12], m[13], m[14]];
         this.fwd = [-m[8], -m[9], -m[10]]; // camera looks down -Z
         this.viewProj = mul(view.projectionMatrix as Float32Array, view.transform.inverse.matrix as Float32Array);
+        if (this.depthSupported && this.frameN++ % this.depthEvery === 0) this.readDepth(frame, view);
         if (this.hitSource && this.tracking) {
           const hit = frame.getHitTestResults(this.hitSource)[0];
           const hp = hit?.getPose(this.space!);
@@ -130,6 +154,35 @@ export class XRTracker {
       onFrame(ms);
     };
     session.requestAnimationFrame(loop);
+  }
+
+  /** Slower phones resample the depth map every few frames instead of every frame. */
+  setDepthRate(everyN: number) {
+    this.depthEvery = Math.max(1, Math.round(everyN));
+  }
+
+  private readDepth(frame: XRFrame, view: XRView) {
+    type CPUDepth = { width: number; height: number; getDepthInMeters(x: number, y: number): number };
+    let di: CPUDepth | null = null;
+    try {
+      di = (frame as XRFrame & { getDepthInformation?: (v: XRView) => CPUDepth | null }).getDepthInformation?.(view) ?? null;
+    } catch {
+      di = null;
+    }
+    if (!di) return;
+    const g = this.depth ?? (this.depth = { w: GW, h: GH, m: new Float32Array(GW * GH), at: 0 });
+    // normalized view coordinates: (0,0) top-left of the camera view = top-left of the screen
+    for (let j = 0; j < GH; j++)
+      for (let i = 0; i < GW; i++) {
+        let d = 0;
+        try {
+          d = di.getDepthInMeters((i + 0.5) / GW, (j + 0.5) / GH);
+        } catch {
+          d = 0;
+        }
+        g.m[j * GW + i] = d > 0 && Number.isFinite(d) ? d : 0;
+      }
+    g.at = performance.now();
   }
 
   /** Call while standing on the centre spot, aiming at the landmark. */
@@ -174,7 +227,7 @@ export class XRTracker {
     if (cw < 0.05) return null;
     const cx = (M[0] * X + M[4] * Y + M[8] * Z + M[12]) / cw;
     const cy = (M[1] * X + M[5] * Y + M[9] * Z + M[13]) / cw;
-    return { x: ((cx + 1) / 2) * w, y: ((1 - cy) / 2) * hgt };
+    return { x: ((cx + 1) / 2) * w, y: ((1 - cy) / 2) * hgt, z: cw };
   }
 
   end() {

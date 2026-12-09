@@ -14,6 +14,7 @@ import { availableAction, MAX_CRUMBS, MIN_CRUMBS } from "@/lib/sim";
 import type { GameEvent, GameState, Phase } from "@/lib/types";
 import { enableSensors } from "./Lobby";
 import { XRTracker, xrSupported } from "@/lib/xr";
+import { occlusion } from "@/lib/occlusion";
 import { perf, RES_K, setLow, setRes, type Res } from "@/lib/perf";
 import { useWakeLock } from "@/lib/wakelock";
 
@@ -730,6 +731,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           ctx, w, h, t: now, heading, pitch, me: { x: L.x, y: L.y }, myId: session.myId, s, dark, flashOn,
           fonts: fonts.current, particles: particles.current, jump: jump.current, radarBoost: (me?.radarUntil ?? 0) > s.t,
           bottomInset: 0, dt, hfov: hf, xr: proj, three: !!W3, noRadar: true,
+          depth: xrOn ? X!.depth : null, dpr,
         };
         drawWorld(vw);
         const tc = trk.current;
@@ -951,6 +953,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
     setHasCam(false);
     try {
       const t = new XRTracker();
+      t.setDepthRate(perf.low ? 3 : 1); // depth for occlusion: every frame on HIGH, every 3rd on LOW
       xr.current = t;
       await t.start(
         root.current!,
@@ -1343,6 +1346,25 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
                     onClick={() => {
                       setRes(v);
                       sensors.applyRes();
+                      sound.click();
+                      setPaused(false);
+                      setTimeout(() => setPaused(true));
+                    }}
+                  >
+                    {l}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="field">
+              <label>HIDE MONSTERS BEHIND WALLS · {xr.current?.depthSupported ? "AR DEPTH" : "FROM THE WALKED MAP"}</label>
+              <div className="seg">
+                {([[true, "ON"], [false, "OFF"]] as const).map(([v, l]) => (
+                  <button
+                    key={l}
+                    className={occlusion.on === v ? "on" : ""}
+                    onClick={() => {
+                      occlusion.set(v);
                       sound.click();
                       setPaused(false);
                       setTimeout(() => setPaused(true));

@@ -4,6 +4,7 @@
 //
 // Performance: one renderer, shared geometry/materials, instanced coins, one shadow-casting
 // light only on HIGH graphics, pixel ratio capped (1 on LOW), and nothing drawn that is out of range.
+import { mapBlocked, mapVisibility, occlusion } from "./occlusion";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { GRAB_TIME, LIGHT_CONE, POP_TIME, scaleOf } from "./config";
@@ -693,7 +694,10 @@ export class World3D {
         e.px = x;
         e.py = z;
         const root = e.p.root;
-        root.visible = true;
+        // hidden behind something solid on the walked map (a wall, a structure): see lib/occlusion.ts
+        const close = d < 3 || mo.grab > 0;
+        const vis = close || !occlusion.on ? 1 : mapVisibility(mo.id, mapBlocked(s.crumbs, me, at), dt);
+        root.visible = vis > 0.5;
         root.position.set(x, at.z ?? 0, z);
         const toCam = Math.atan2(-x, -z);
         const hunting = mo.state === "hunt";

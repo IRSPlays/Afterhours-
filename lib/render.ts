@@ -1,5 +1,7 @@
 // Canvas renderer for the "fake AR" layer: things are placed on top of the live camera
 // using GPS distance + compass bearing, like a heads-up display.
+import { depthHides, drawOccluded, mapBlocked, mapVisibility, occlusion, type Box } from "./occlusion";
+import type { DepthGrid } from "./xr";
 import { HFOV, LIGHT_CONE, POP_TIME, VIEW_DIST, GRAB_TIME, scaleOf } from "./config";
 import { angleDiff, bearing, dist, type Vec } from "./geo";
 import type { GameState, Monster } from "./types";
@@ -31,7 +33,11 @@ export interface View {
   /** Effective horizontal field of view of the camera picture on screen (non-AR modes). */
   hfov: number;
   /** Real AR: project a world point h metres above ground to the screen. */
-  xr?: (gx: number, gy: number, h: number) => { x: number; y: number } | null;
+  xr?: (gx: number, gy: number, h: number) => { x: number; y: number; z?: number } | null;
+  /** Real AR depth from ARCore (fresh), for hiding things behind real surfaces. */
+  depth?: DepthGrid | null;
+  /** canvas pixel ratio (for the occlusion scratch layer) */
+  dpr?: number;
   /** The 3D layer draws the models; this canvas only adds labels, radar and effects. */
   three?: boolean;
   /** The HUD draws the tracker on the staff pager instead. */
@@ -85,7 +91,7 @@ export function project(v: View, p: Vec, heightM: number) {
     const top = v.xr(p.x, p.y, z + heightM);
     if (!g || !top) return { d, rel, x: 0, y: 0, size: 0, visible: false };
     return {
-      d, rel, x: g.x, y: g.y,
+      d, rel, x: g.x, y: g.y, z: g.z ?? d,
       size: Math.min(v.h * 1.6, Math.hypot(g.x - top.x, g.y - top.y)),
       visible: g.x > -v.w * 0.6 && g.x < v.w * 1.6 && g.y > -v.h && g.y < v.h * 2.5,
     };
@@ -705,10 +711,19 @@ function drawTeammate(v: View, x: number, y: number, s: number, name: string, co
 // ---------------------------------------------------------------- frame
 
 export function drawWorld(v: View) {
-  const { ctx, s, t } = v;
+  // `ctx` is swapped for a scratch layer while something is drawn with depth occlusion
+  let ctx = v.ctx;
+  const { s, t } = v;
   ctx.clearRect(0, 0, v.w, v.h);
-  type D = { d: number; draw: () => void };
+  type D = { d: number; draw: () => void; box?: Box };
   const list: D[] = [];
+  const depth = occlusion.on && v.xr && v.depth && performance.now() - v.depth.at < 400 ? v.depth : null;
+  // a screen box around something standing at p (ground point), for the depth test
+  const boxOf = (p: { x: number; y: number; size: number; z?: number }, min: number, wide = 0.6): Box | undefined => {
+    if (!depth || p.z === undefined) return undefined;
+    const S = Math.max(p.size, min);
+    return { x0: p.x - S * wide, x1: p.x + S * wide, y0: p.y - S * 1.15, y1: p.y + S * 0.12, z: p.z };
+  };
 
   const fade = (d: number) => 1 - smooth(VIEW_DIST * 0.7, VIEW_DIST, d);
 
@@ -721,6 +736,7 @@ export function drawWorld(v: View) {
     const l = it.kind === "ticket" ? 1 : lightAt(v, p.rel, p.d);
     list.push({
       d: p.d,
+      box: it.kind === "ticket" ? undefined : boxOf(p, 24, 0.8),
       draw: () => {
         ctx.save();
         ctx.globalAlpha = it.kind === "ticket" ? 1 : fade(p.d) * smooth(range, range * 0.75, p.d);
@@ -746,13 +762,13 @@ export function drawWorld(v: View) {
     const p = project(v, r, 2.2);
     if (!p.visible || p.d > 90) continue;
     if (v.three) continue;
-    list.push({ d: p.d, draw: () => drawDoor(v, p.x, p.y, Math.max(p.size, 34), r.unlocked, r.name, r.cost, p.d, r.unlocked ? 1 : lightAt(v, p.rel, p.d) + 0.25) });
+    list.push({ d: p.d, box: boxOf(p, 34, 0.7), draw: () => drawDoor(v, p.x, p.y, Math.max(p.size, 34), r.unlocked, r.name, r.cost, p.d, r.unlocked ? 1 : lightAt(v, p.rel, p.d) + 0.25) });
   }
   for (const b of s.booths) {
     const p = project(v, b, 2.4);
     if (!p.visible || p.d > 90) continue;
     if (v.three) continue;
-    list.push({ d: p.d, draw: () => drawBooth(v, p.x, p.y, Math.max(p.size, 36), t, p.d, lightAt(v, p.rel, p.d) + 0.3) });
+    list.push({ d: p.d, box: boxOf(p, 36, 0.8), draw: () => drawBooth(v, p.x, p.y, Math.max(p.size, 36), t, p.d, lightAt(v, p.rel, p.d) + 0.3) });
   }
   if (s.exit) {
     const p = project(v, s.exit, 2.6);
@@ -781,22 +797,28 @@ export function drawWorld(v: View) {
     const at = glide(pl.id, pl, v.dt);
     const p = project(v, at, 1.7);
     if (!p.visible) continue;
-    list.push({ d: p.d, draw: () => drawTeammate(v, p.x, p.y, p.size, pl.name, pl.color, p.d, pl.down, t) });
+    list.push({ d: p.d, box: boxOf(p, 30, 0.5), draw: () => drawTeammate(v, p.x, p.y, p.size, pl.name, pl.color, p.d, pl.down, t) });
   }
 
   // Guests — only exist in the dark.
   if (s.phase === "dark") {
     for (const m of s.monsters) {
       if (m.state === "popped" || m.state === "away") continue;
-      const p = project(v, glide(m.id, m, v.dt), 2.5);
+      const at = glide(m.id, m, v.dt);
+      const p = project(v, at, 2.5);
       if (!p.visible || p.d > 40) continue;
       const l = lightAt(v, p.rel, p.d);
+      const close = p.d < 3 || m.grab > 0; // never hide what's about to grab you
+      // no depth map: hide it if the line to it crosses ground nobody walked (a wall or a structure)
+      const seen = depth || close || !occlusion.on ? 1 : mapVisibility(m.id, mapBlocked(s.crumbs, v.me, at), v.dt);
+      if (seen < 0.02) continue;
       list.push({
         d: p.d,
+        box: close ? undefined : boxOf(p, 40, 0.45),
         draw: () => {
           if (v.three) return;
           ctx.save();
-          ctx.globalAlpha = fade(p.d);
+          ctx.globalAlpha = fade(p.d) * seen;
           drawGuest(ctx, p.x, p.y, p.size, {
             t, l: Math.max(l, m.state === "lit" ? 0.9 : 0), lit: m.lit / POP_TIME, grab: m.grab / GRAB_TIME,
             hunting: m.state === "hunt", moving: m.state !== "lit", tint: m.tint, seed: m.id.charCodeAt(1),
@@ -808,7 +830,19 @@ export function drawWorld(v: View) {
   }
 
   // during the 3D jumpscare nothing else should be on screen
-  if (!(v.three && v.jump && t - v.jump.at < 1.5)) list.sort((a, b) => b.d - a.d).forEach((x) => x.draw());
+  if (!(v.three && v.jump && t - v.jump.at < 1.5))
+    for (const x of list.sort((a, b) => b.d - a.d)) {
+      if (depth && x.box && depthHides(depth, x.box, v.w, v.h) > 0) {
+        const main = ctx;
+        drawOccluded(main, depth, x.box, v.w, v.h, v.dpr ?? 1, (L) => {
+          ctx = L;
+          v.ctx = L;
+          x.draw();
+        });
+        ctx = main;
+        v.ctx = main;
+      } else x.draw();
+    }
 
   if (s.phase === "dark") drawThreatEdges(v);
   drawParticles(v);
