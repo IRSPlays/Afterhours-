@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Sound } from "@/lib/audio";
-import { PACES, type PaceKey } from "@/lib/config";
+import { PACES, type MoveMode, type PaceKey } from "@/lib/config";
 import type { Sensors } from "@/lib/sensors";
 import { Session } from "@/lib/session";
 
@@ -10,12 +10,13 @@ export type LobbyMode = "host" | "join" | "solo";
 
 export async function enableSensors(sensors: Sensors, sound: Sound, video: HTMLVideoElement | null) {
   sound.init();
+  // iOS only allows these permission prompts directly from a tap, so ask for motion first
+  await Promise.all([sensors.startCompass(), sensors.startMotion()]);
   sensors.startGps();
-  await sensors.startCompass();
   if (video) await sensors.startCamera(video);
 }
 
-function Checks({ sensors, needGps }: { sensors: Sensors; needGps: boolean }) {
+function Checks({ sensors, needGps, needSteps }: { sensors: Sensors; needGps: boolean; needSteps: boolean }) {
   const cam = sensors.stream ? "ok" : sensors.cameraError ? "bad" : "wait";
   const gps = sensors.gpsFix ? "ok" : sensors.gpsError ? "bad" : "wait";
   const cmp = sensors.compass ? "ok" : "wait";
@@ -29,6 +30,11 @@ function Checks({ sensors, needGps }: { sensors: Sensors; needGps: boolean }) {
         <div className={`check ${gps}`}>
           <b>{sym(gps)}</b> GPS{" "}
           <em>{sensors.gpsFix ? `±${Math.round(sensors.accuracy)}m${sensors.accuracy > 20 ? " (GO OUTSIDE)" : ""}` : sensors.gpsError ? "BLOCKED" : "SEARCHING"}</em>
+        </div>
+      )}
+      {needSteps && (
+        <div className={`check ${sensors.motion ? "ok" : "wait"}`}>
+          <b>{sensors.motion ? "✓" : "…"}</b> STEP SENSOR <em>{sensors.motion ? `${sensors.steps} STEPS · WALK A FEW TO TEST` : "WAITING FOR MOTION"}</em>
         </div>
       )}
       <div className={`check ${cmp}`}>
@@ -57,7 +63,7 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState("");
   const [enabled, setEnabled] = useState(false);
-  const [move, setMove] = useState<"gps" | "joystick">("gps");
+  const [move, setMove] = useState<MoveMode>("steps");
   const [, force] = useState(0);
   const rerender = useCallback(() => force((n) => n + 1), []);
   const video = useRef<HTMLVideoElement>(null);
@@ -122,7 +128,7 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
     sound.click();
     const origin = move === "gps" ? { lat: sensors.lat, lon: sensors.lon } : null;
     started.current = true;
-    session.start(origin);
+    session.start(origin, move);
     props.onStart(session);
   };
 
@@ -132,7 +138,7 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
   };
 
   const isHostish = mode === "host" || mode === "solo";
-  const gpsReady = move === "joystick" || sensors.gpsFix;
+  const gpsReady = move !== "gps" || sensors.gpsFix;
   const s = session?.settings;
   const lobby = session?.lobby ?? [];
 
@@ -207,7 +213,7 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
                 START RECORDING <small>ALLOW</small>
               </button>
             ) : (
-              <Checks sensors={sensors} needGps={move === "gps"} />
+              <Checks sensors={sensors} needGps={move === "gps"} needSteps={move === "steps"} />
             )}
           </div>
         )}
@@ -217,11 +223,30 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
             <h3>STEP 2 · THE PARK</h3>
             <div className="field">
               <label>MOVEMENT</label>
-              <Seg value={move} options={[["gps", "WALK (GPS)"], ["joystick", "JOYSTICK (TEST)"]]} onChange={setMove} />
+              <Seg
+                value={move}
+                options={[["steps", "STEPS"], ["gps", "GPS"], ["joystick", "JOYSTICK"]]}
+                onChange={(v) => {
+                  setMove(v);
+                  session.setSettings({ radius: v === "gps" ? 60 : v === "steps" ? 15 : session.settings.radius });
+                }}
+              />
+              <p className="tiny">
+                {move === "steps"
+                  ? "PLAYGROUNDS & SMALL SPACES · counts your real steps + compass. Everyone starts standing together in the middle."
+                  : move === "gps"
+                    ? "BIG OUTDOOR PARKS ONLY (60m+) · GPS is ±5–10m"
+                    : "TESTING ON A COMPUTER · no walking needed"}
+              </p>
             </div>
             <div className="field">
               <label>PLAY AREA RADIUS · CENTRED ON YOU NOW</label>
-              <Seg value={s.radius} options={[[25, "25m"], [40, "40m"], [60, "60m"], [90, "90m"]]} onChange={(v) => session.setSettings({ radius: v })} />
+              <Seg
+                value={s.radius}
+                options={move === "gps" ? [[40, "40m"], [60, "60m"], [90, "90m"]] : [[10, "10m"], [15, "15m"], [25, "25m"], [40, "40m"]]}
+                onChange={(v) => session.setSettings({ radius: v })}
+              />
+              <p className="tiny">{s.radius * 2}m across · {s.radius <= 12 ? "small playground" : s.radius <= 25 ? "playground / field" : "park"}</p>
             </div>
             <div className="field">
               <label>GUESTS</label>

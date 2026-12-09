@@ -1,4 +1,4 @@
-import { GUEST_NAMES, GUEST_TINTS, type Settings } from "./config";
+import { GUEST_NAMES, GUEST_TINTS, scaleOf, type Settings } from "./config";
 import { dist, type Vec } from "./geo";
 import { mulberry32, range, type Rng } from "./rng";
 import type { Booth, Item, Monster, Room } from "./types";
@@ -32,13 +32,15 @@ export interface World {
 export function generateWorld(settings: Settings, seed: number): World {
   const rng = mulberry32(seed);
   const R = settings.radius;
+  const k = scaleOf(R);
+  const step = 3.5 * Math.max(k, 0.45);
   const taken: Vec[] = [{ x: 0, y: 0 }];
   const items: Item[] = [];
   let n = 0;
   const id = (p: string) => `${p}${n++}`;
 
   // Hiding rooms, spread around the ring.
-  const roomCount = R >= 35 ? 3 : 2;
+  const roomCount = R >= 35 ? 3 : R >= 18 ? 2 : 1;
   const rooms: Room[] = [];
   const base = rng() * 360;
   for (let i = 0; i < roomCount; i++) {
@@ -50,8 +52,8 @@ export function generateWorld(settings: Settings, seed: number): World {
   }
 
   const booths: Booth[] = [];
-  for (let i = 0; i < 2; i++) {
-    const p = freeSpot(rng, R, taken, 14, 0.25, 0.85);
+  for (let i = 0; i < (R >= 18 ? 2 : 1); i++) {
+    const p = freeSpot(rng, R, taken, 14 * k, 0.25, 0.85);
     taken.push(p);
     booths.push({ id: id("b"), ...p });
   }
@@ -59,41 +61,41 @@ export function generateWorld(settings: Settings, seed: number): World {
   // A starter trail right in front of the start so players learn instantly.
   const trail = (start: Vec, dir: number, count: number) => {
     for (let k = 0; k < count; k++) {
-      const p = { x: start.x + Math.sin(dir) * k * 3.5, y: start.y + Math.cos(dir) * k * 3.5 };
+      const p = { x: start.x + Math.sin(dir) * k * step, y: start.y + Math.cos(dir) * k * step };
       if (Math.hypot(p.x, p.y) > R * 0.97) break;
       items.push({ id: id("c"), kind: "coin", ...p });
     }
   };
-  trail({ x: 0, y: 6 }, rng() * 0.6 - 0.3, 4);
+  trail({ x: 0, y: 6 * k }, rng() * 0.6 - 0.3, 4);
 
   // Coin trails: little breadcrumb lines that often lead to something good.
-  const trails = Math.max(4, Math.round(R / 7));
+  const trails = Math.max(4, Math.round(R / (7 * k)));
   for (let i = 0; i < trails; i++) {
-    const start = freeSpot(rng, R, taken, 8, 0.2, 0.9);
+    const start = freeSpot(rng, R, taken, 8 * k, 0.2, 0.9);
     const dir = rng() * Math.PI * 2;
-    const len = 3 + Math.floor(rng() * 4);
+    const len = 3 + Math.floor(rng() * (k < 0.6 ? 2 : 4));
     trail(start, dir, len);
-    const end = { x: start.x + Math.sin(dir) * len * 3.5, y: start.y + Math.cos(dir) * len * 3.5 };
+    const end = { x: start.x + Math.sin(dir) * len * step, y: start.y + Math.cos(dir) * len * step };
     taken.push(start, end);
     if (rng() < 0.5 && Math.hypot(end.x, end.y) < R * 0.95) {
       items.push({ id: id("p"), kind: rng() < 0.6 ? "battery" : "bigcoin", ...end });
     }
   }
 
-  const loose = Math.round(R / 6);
+  const loose = Math.round(R / (6 * k));
   for (let i = 0; i < loose; i++) {
-    const p = freeSpot(rng, R, taken, 6, 0.15, 0.95);
+    const p = freeSpot(rng, R, taken, 6 * k, 0.15, 0.95);
     taken.push(p);
     items.push({ id: id("c"), kind: "coin", ...p });
   }
-  const batteries = Math.max(3, Math.round(R / 10));
+  const batteries = Math.max(3, Math.round(R / (10 * k)));
   for (let i = 0; i < batteries; i++) {
-    const p = freeSpot(rng, R, taken, 10, 0.3, 0.95);
+    const p = freeSpot(rng, R, taken, 10 * k, 0.3, 0.95);
     taken.push(p);
     items.push({ id: id("p"), kind: "battery", ...p });
   }
   for (let i = 0; i < 3; i++) {
-    const p = freeSpot(rng, R, taken, 10, 0.5, 0.95);
+    const p = freeSpot(rng, R, taken, 10 * k, 0.5, 0.95);
     taken.push(p);
     items.push({ id: id("p"), kind: "bigcoin", ...p });
   }

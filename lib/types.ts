@@ -1,4 +1,4 @@
-import type { Settings } from "./config";
+import type { MoveMode, Settings } from "./config";
 import type { LatLon } from "./geo";
 
 export type ItemKind = "coin" | "bigcoin" | "battery" | "ticket";
@@ -146,7 +146,7 @@ export type ClientMsg =
 
 export type HostMsg =
   | { type: "lobby"; players: LobbyPlayer[]; settings: Settings }
-  | { type: "start"; origin: LatLon | null; state: GameState }
+  | { type: "start"; origin: LatLon | null; move: MoveMode; state: GameState }
   | { type: "snap"; state: GameState }
   | { type: "kick"; reason: string };
 

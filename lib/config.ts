@@ -35,6 +35,11 @@ export const PACES: Record<
   long: { label: "Long (7–9 min)", firstLight: [420, 540], light: [180, 240], dark: [200, 260], flicker: 15 },
 };
 
+export type MoveMode = "steps" | "gps" | "joystick";
+
+/** Everything distance-based shrinks for small play areas (a playground vs. a park). 40 m+ = full size. */
+export const scaleOf = (radius: number) => Math.max(0.3, Math.min(1, radius / 40));
+
 export interface Settings {
   radius: number;
   monsters: number;
@@ -42,7 +47,7 @@ export interface Settings {
   pace: PaceKey;
 }
 
-export const DEFAULT_SETTINGS: Settings = { radius: 40, monsters: 2, tickets: 3, pace: "normal" };
+export const DEFAULT_SETTINGS: Settings = { radius: 15, monsters: 2, tickets: 3, pace: "normal" };
 
 export const PLAYER_COLORS = ["#7fd8ff", "#ffb347", "#c39bff", "#7dffa8"];
 export const GUEST_TINTS = ["#ff4fa3", "#3fd0ff", "#ffd23f", "#9b6bff", "#ff7a3f"];

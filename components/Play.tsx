@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Sound } from "@/lib/audio";
-import { BATTERY_MAX, ESCAPE_TIME, REVIVE_COST, ROOM_MAX } from "@/lib/config";
+import { BATTERY_MAX, ESCAPE_TIME, REVIVE_COST, ROOM_MAX, scaleOf } from "@/lib/config";
 import { angleDiff, bearing, clamp, dist, toLocal } from "@/lib/geo";
 import { burstConfetti, drawBackdrop, drawWorld, floatText, project, type Fonts, type Particle, type View } from "@/lib/render";
 import type { Sensors } from "@/lib/sensors";
@@ -65,7 +65,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
   const [bump, setBump] = useState(0);
 
   const flash = useRef(false);
-  const local = useRef({ x: 0, y: 0, simHeading: 0, joy: { x: 0, y: 0 }, gpsSeen: -1, tx: 0, ty: 0, keys: new Set<string>() });
+  const local = useRef({ x: 0, y: 0, simHeading: 0, joy: { x: 0, y: 0 }, gpsSeen: -1, stepsSeen: -1, tx: 0, ty: 0, keys: new Set<string>() });
   const particles = useRef<Particle[]>([]);
   const jump = useRef<{ at: number; tint: string } | null>(null);
   const timing = useRef({ note: 0, beat: 0, ping: 0, buzz: 0 });
@@ -241,9 +241,12 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
 
     const st = session.state;
     // start at your real position / the centre of the park
-    if (session.simulated) {
-      local.current.x = (Math.random() - 0.5) * 4;
-      local.current.y = -2;
+    if (session.move !== "gps") {
+      // everyone starts together in the middle; spread slightly so markers don't overlap
+      local.current.x = (Math.random() - 0.5) * 1.5;
+      local.current.y = -0.5;
+      local.current.tx = local.current.x;
+      local.current.ty = local.current.y;
     }
     if (st) {
       const p = st.players[session.myId];
@@ -289,22 +292,44 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       const pitch = sensors.compass ? sensors.pitch : 0;
 
       // --- position
-      if (session.simulated) {
+      const useStick = session.simulated || (session.move === "steps" && !sensors.motion);
+      if (session.move === "steps" && sensors.motion) {
+        // pedometer dead-reckoning: each real step moves you one stride the way you're facing
+        if (L.stepsSeen < 0) L.stepsSeen = sensors.steps;
+        const n = sensors.steps - L.stepsSeen;
+        if (n > 0) {
+          L.stepsSeen = sensors.steps;
+          const h = (heading * Math.PI) / 180;
+          const stride = 0.65;
+          L.tx += Math.sin(h) * stride * n;
+          L.ty += Math.cos(h) * stride * n;
+          const r = Math.hypot(L.tx, L.ty), lim = s.settings.radius;
+          if (r > lim) {
+            L.tx *= lim / r;
+            L.ty *= lim / r;
+          }
+        }
+        L.x += (L.tx - L.x) * Math.min(1, dt * 5);
+        L.y += (L.ty - L.y) * Math.min(1, dt * 5);
+      }
+      if (useStick) {
         let fwd = -L.joy.y, side = L.joy.x;
         if (k.has("w") || k.has("arrowup")) fwd += 1;
         if (k.has("s") || k.has("arrowdown")) fwd -= 1;
         if (k.has("a")) side -= 1;
         if (k.has("d")) side += 1;
         const h = (heading * Math.PI) / 180;
-        const sp = 1.6 * dt;
+        const sp = 1.6 * dt * Math.max(0.5, scaleOf(s.settings.radius));
         L.x += (Math.sin(h) * fwd + Math.cos(h) * side) * sp;
         L.y += (Math.cos(h) * fwd - Math.sin(h) * side) * sp;
-        const r = Math.hypot(L.x, L.y), lim = s.settings.radius + 12;
+        const r = Math.hypot(L.x, L.y), lim = s.settings.radius + (session.move === "steps" ? 0 : 12);
         if (r > lim) {
           L.x *= lim / r;
           L.y *= lim / r;
         }
-      } else if (session.origin && sensors.gpsFix) {
+        L.tx = L.x;
+        L.ty = L.y;
+      } else if (session.move === "gps" && session.origin && sensors.gpsFix) {
         if (sensors.gpsCount !== L.gpsSeen) {
           const first = L.gpsSeen < 0;
           L.gpsSeen = sensors.gpsCount;
@@ -340,7 +365,9 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           if (!nearest || d < nearest.d) nearest = { d, rel: angleDiff(heading, bearing(L, m)) };
         }
       }
-      const danger = nearest ? clamp(1 - nearest.d / 18, 0, 1) : 0;
+      const sk = scaleOf(s.settings.radius);
+      const near = 18 * Math.max(sk, 0.5);
+      const danger = nearest ? clamp(1 - nearest.d / near, 0, 1) : 0;
 
       // --- CSS-driven layers
       const el = root.current;
@@ -386,15 +413,16 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       sound.setHum(s.phase === "lights" ? 1 : s.phase === "flicker" ? (Math.random() < 0.3 ? 0 : 1) : 0);
       sound.setStatic(danger * 0.7);
       const T = timing.current;
-      if (nearest && nearest.d < 38 && now > T.note) {
+      const hear = 38 * Math.max(sk, 0.5);
+      if (nearest && nearest.d < hear && now > T.note) {
         const pan = Math.sin((nearest.rel * Math.PI) / 180);
-        sound.musicBox(pan, Math.pow(1 - nearest.d / 38, 1.5) * 0.55);
-        T.note = now + 0.28 + (nearest.d / 38) * 0.45;
+        sound.musicBox(pan, Math.pow(1 - nearest.d / hear, 1.5) * 0.55);
+        T.note = now + 0.28 + (nearest.d / hear) * 0.45;
       }
-      if (nearest && nearest.d < 18 && now > T.beat) {
+      if (nearest && nearest.d < near && now > T.beat) {
         sound.heartbeat(0.3 + 0.4 * danger);
-        T.beat = now + 0.42 + (nearest.d / 18) * 0.9;
-        if (nearest.d < 8) vibrate(30);
+        T.beat = now + 0.42 + (nearest.d / near) * 0.9;
+        if (nearest.d < near * 0.45) vibrate(30);
       }
       if (dark && now > T.ping) {
         sound.ping();
@@ -426,8 +454,8 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           action: availableAction(hs, me.id),
           power: dark ? clamp((s.phaseEnd - s.t) / (s.phaseEnd - s.phaseStart), 0, 1) : 0,
           escape: s.escape / ESCAPE_TIME,
-          oob: Math.hypot(L.x, L.y) > s.settings.radius + 6,
-          signal,
+          oob: session.move === "steps" ? Math.hypot(L.tx, L.ty) >= s.settings.radius - 0.05 : Math.hypot(L.x, L.y) > s.settings.radius + 6,
+          signal: signal === null ? null : signal / Math.max(sk, 0.4),
           safe: room && !me.roomKicked && dark ? room.name : null,
           roomLeft: Math.max(0, ROOM_MAX - me.roomTime),
           connected: session.connected,
@@ -605,7 +633,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
             </button>
           )}
 
-          {!session.simulated ? (
+          {!(session.simulated || (session.move === "steps" && !sensors.motion)) ? (
             <div className="signal">
               <div className="bars">
                 {[0, 1, 2, 3, 4].map((i) => {
@@ -613,7 +641,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
                   return <i key={i} className={i < lvl ? "on" : ""} style={{ height: 6 + i * 4 }} />;
                 })}
               </div>
-              COIN SENSE · GPS ±{Math.round(hud.accuracy)}m
+              COIN SENSE · {session.move === "steps" ? `${sensors.steps} STEPS` : `GPS ±${Math.round(hud.accuracy)}m`}
             </div>
           ) : (
             <>
@@ -648,7 +676,13 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
             </div>
           </button>
 
-          {hud.oob && <div className="oob">YOU&apos;RE LEAVING THE PARK<br />TURN BACK</div>}
+          {hud.oob && (
+            <div className="oob">
+              {session.move === "steps" ? "EDGE OF THE PARK" : "YOU'RE LEAVING THE PARK"}
+              <br />
+              TURN BACK
+            </div>
+          )}
         </div>
       )}
 
@@ -710,12 +744,46 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
             <h3>PAUSED · THE GAME KEEPS RUNNING</h3>
             <h2>{session.code ? `ROOM ${session.code}` : "SOLO"}</h2>
             <p className="tiny">
-              {session.simulated ? "JOYSTICK MODE" : `GPS ±${Math.round(sensors.accuracy)}m`} · {sensors.compass ? "COMPASS OK" : "NO COMPASS"} ·{" "}
+              {session.simulated ? "JOYSTICK MODE" : session.move === "steps" ? `STEP MODE · ${sensors.steps} STEPS` : `GPS ±${Math.round(sensors.accuracy)}m`} · {sensors.compass ? "COMPASS OK" : "NO COMPASS"} ·{" "}
               {sensors.torchSupported ? "REAL TORCH" : "SCREEN LIGHT"}
             </p>
             <button className="btn" onClick={() => setPaused(false)}>
               RESUME <small>▶</small>
             </button>
+            {session.move === "steps" && (
+              <>
+                <button
+                  className="btn"
+                  onClick={() => {
+                    Object.assign(local.current, { x: 0, y: 0, tx: 0, ty: 0 });
+                    sound.click();
+                    setPaused(false);
+                    toast("RE-CENTRED · YOU'RE IN THE MIDDLE", "#7fd8ff");
+                  }}
+                >
+                  I&apos;M AT THE MIDDLE <small>FIX DRIFT</small>
+                </button>
+                <div className="field">
+                  <label>STEP SENSITIVITY</label>
+                  <div className="seg">
+                    {([[1.5, "STRICT"], [1, "NORMAL"], [0.65, "SENSITIVE"]] as const).map(([v, l]) => (
+                      <button
+                        key={l}
+                        className={sensors.stepSensitivity === v ? "on" : ""}
+                        onClick={() => {
+                          sensors.stepSensitivity = v;
+                          sound.click();
+                          setPaused(false);
+                          setTimeout(() => setPaused(true));
+                        }}
+                      >
+                        {l}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
             <button
               className="btn"
               onClick={() => {

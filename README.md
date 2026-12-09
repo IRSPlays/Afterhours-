@@ -9,7 +9,14 @@ The camera, GPS and compass only work over **HTTPS**, so deploy it before playin
 
 1. Push this folder to a GitHub repository.
 2. Go to vercel.com, choose **Add New → Project**, import the repo, and deploy (no settings needed).
-3. Open the Vercel URL on every phone. One person taps **HOST A GAME** and reads out the 4-letter code. Everyone else taps **JOIN A GAME**.
+3. Open the Vercel URL on every phone.
+   In the lobby, pick a **movement** mode:
+   - **STEPS** (default, for playgrounds and small spaces): the phone counts your real steps and uses the compass for direction.
+     Everyone starts standing together in the middle. Use a 10–25 m area. If positions drift, regroup in the middle and tap MENU → "I'M AT THE MIDDLE".
+   - **GPS**: big outdoor parks only (60 m+), because GPS is only accurate to ±5–10 m.
+   - **JOYSTICK**: testing on a computer.
+
+    One person taps **HOST A GAME** and reads out the 4-letter code. Everyone else taps **JOIN A GAME**.
 
 Multiplayer is peer-to-peer (WebRTC). The free PeerJS cloud server introduces the phones to each other, so no game server is needed.
 To self-host matchmaking, run `npx peerjs --port 9000` somewhere, then set `NEXT_PUBLIC_PEER_HOST`, `NEXT_PUBLIC_PEER_PORT`,

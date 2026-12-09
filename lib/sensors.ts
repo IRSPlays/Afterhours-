@@ -37,6 +37,47 @@ export class Sensors {
   compass = false;
   private hasAbsolute = false;
 
+  // Pedometer: steps from the accelerometer, for small areas where GPS is useless.
+  steps = 0;
+  motion = false;
+  stepSensitivity = 1; // 0.6 (sensitive) .. 1.6 (strict)
+  private grav = 9.8;
+  private smooth = 0;
+  private above = false;
+  private lastStep = 0;
+  private motionOn = false;
+
+  private onMotion = (e: DeviceMotionEvent) => {
+    const a = e.accelerationIncludingGravity;
+    if (!a || a.x === null || a.x === undefined) return;
+    const mag = Math.hypot(a.x ?? 0, a.y ?? 0, a.z ?? 0);
+    if (!mag) return;
+    this.motion = true;
+    this.grav += (mag - this.grav) * 0.02; // slow average = gravity
+    const v = mag - this.grav;
+    this.smooth += (v - this.smooth) * 0.35;
+    const now = performance.now();
+    const hi = 1.0 * this.stepSensitivity;
+    if (!this.above && this.smooth > hi && now - this.lastStep > 280) {
+      this.above = true;
+      this.lastStep = now;
+      this.steps += 1;
+    } else if (this.above && this.smooth < hi * 0.25) {
+      this.above = false;
+    }
+  };
+
+  /** Must be called from a tap (iOS asks for motion permission). */
+  async startMotion() {
+    if (this.motionOn) return true;
+    const DME = window.DeviceMotionEvent as unknown as { requestPermission?: () => Promise<string> } | undefined;
+    if (!DME) return false;
+    if (DME.requestPermission) await DME.requestPermission().catch(() => "denied");
+    window.addEventListener("devicemotion", this.onMotion);
+    this.motionOn = true;
+    return true;
+  }
+
   async startCamera(video: HTMLVideoElement) {
     if (this.stream) {
       video.srcObject = this.stream;
@@ -99,13 +140,8 @@ export class Sensors {
   /** Must be called from a tap (iOS asks for motion permission). */
   async startCompass() {
     const DOE = window.DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> } | undefined;
-    if (DOE?.requestPermission) {
-      try {
-        if ((await DOE.requestPermission()) !== "granted") return false;
-      } catch {
-        return false;
-      }
-    }
+    // Ask (iOS); if it isn't granted we still listen, since some browsers don't need it.
+    if (DOE?.requestPermission) await DOE.requestPermission().catch(() => "denied");
     const onAbs = (e: DeviceOrientationEvent) => {
       this.hasAbsolute = true;
       this.read(e as OrientationEvt);

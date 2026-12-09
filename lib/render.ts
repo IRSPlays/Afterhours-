@@ -1,6 +1,6 @@
 // Canvas renderer for the "fake AR" layer: things are placed on top of the live camera
 // using GPS distance + compass bearing, like a heads-up display.
-import { HFOV, LIGHT_CONE, POP_TIME, VIEW_DIST, GRAB_TIME } from "./config";
+import { HFOV, LIGHT_CONE, POP_TIME, VIEW_DIST, GRAB_TIME, scaleOf } from "./config";
 import { angleDiff, bearing, dist, type Vec } from "./geo";
 import type { GameState, Monster } from "./types";
 
@@ -51,9 +51,10 @@ export function project(v: View, p: Vec, heightM: number) {
 function lightAt(v: View, rel: number, d: number) {
   if (!v.dark) return 1;
   let l = 0.05;
-  if (v.flashOn && d < 22) {
+  const reach = 24 * Math.max(scaleOf(v.s.settings.radius), 0.5);
+  if (v.flashOn && d < reach) {
     const a = Math.abs(rel);
-    if (a < 26) l = Math.max(l, Math.pow(1 - a / 26, 0.5) * (1 - d / 24));
+    if (a < 26) l = Math.max(l, Math.pow(1 - a / 26, 0.5) * (1 - d / reach));
   }
   return l;
 }
@@ -657,13 +658,14 @@ function drawThreatEdges(v: View) {
   for (const m of s.monsters) {
     if (m.state === "popped" || m.state === "away") continue;
     const d = dist(v.me, m);
-    if (d > 20) continue;
+    const warn = 20 * Math.max(scaleOf(s.settings.radius), 0.45);
+    if (d > warn) continue;
     const rel = angleDiff(v.heading, bearing(v.me, m));
     if (Math.abs(rel) < HFOV / 2 - 4) continue;
     const side = rel > 0 ? 1 : -1;
     const x = side > 0 ? v.w - 26 : 26;
     const y = v.h * 0.45;
-    const a = (1 - d / 20) * (0.6 + 0.4 * Math.sin(t * 10));
+    const a = Math.max(0.35, 1 - d / warn) * (0.6 + 0.4 * Math.sin(t * 10));
     ctx.save();
     ctx.globalAlpha = a;
     glow(ctx, "#ff2f8a", 20);
@@ -742,7 +744,7 @@ function drawRadar(v: View) {
   const R = 64;
   const cx = 16 + R;
   const cy = v.h - v.bottomInset - 20 - R;
-  const range = v.radarBoost ? 60 : 30;
+  const range = Math.round((v.radarBoost ? 60 : 30) * Math.max(scaleOf(s.settings.radius), 0.4));
   const sweep = (t * 180) % 360; // degrees, screen-relative (0 = up)
   ctx.save();
   ctx.translate(cx, cy);
@@ -819,7 +821,7 @@ function drawRadar(v: View) {
     const d = dist(v.me, it);
     if (it.kind === "ticket") dot(it.x, it.y, "#ffd54a", 4 + Math.sin(t * 6), "dot");
     else if (it.kind === "battery" && d < range) dot(it.x, it.y, "#5dff9b", 2.5);
-    else if (d < 15) dot(it.x, it.y, "#f5c518", 2);
+    else if (d < range / 2) dot(it.x, it.y, "#f5c518", 2);
   }
   for (const r of s.rooms) dot(r.x, r.y, r.unlocked ? "#ffcf6e" : "#a89a72", 3.5, "sq");
   for (const b of s.booths) dot(b.x, b.y, "#ff6b81", 3.5, "sq");
@@ -829,7 +831,7 @@ function drawRadar(v: View) {
     for (const m of s.monsters) {
       if (m.state === "popped" || m.state === "away") continue;
       const d = dist(v.me, m);
-      if (!v.radarBoost && d > 26) continue;
+      if (!v.radarBoost && d > range * 0.87) continue;
       // blips appear as the sweep passes and then fade
       const rel = (angleDiff(v.heading, bearing(v.me, m)) + 360) % 360;
       const since = ((sweep - rel + 360) % 360) / 360;

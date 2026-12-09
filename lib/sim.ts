@@ -6,6 +6,9 @@ import {
 import { angleDiff, bearing, dist, moveToward, type Vec } from "./geo";
 import type { ActionKind, EventKind, GameEvent, GameState, LobbyPlayer, Monster, Player } from "./types";
 import { edgeSpot, generateWorld, makeMonsters } from "./world";
+import { scaleOf } from "./config";
+
+const K = (s: GameState) => scaleOf(s.settings.radius);
 
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 
@@ -107,6 +110,7 @@ export function step(s: GameState, dt: number) {
   }
 
   const dark = s.phase === "dark";
+  const k = K(s);
 
   // -------- players
   for (const p of Object.values(s.players)) {
@@ -115,7 +119,7 @@ export function step(s: GameState, dt: number) {
     if (p.down) continue;
 
     // Rooms
-    const room = s.rooms.find((r) => r.unlocked && dist(p, r) < ROOM_R);
+    const room = s.rooms.find((r) => r.unlocked && dist(p, r) < ROOM_R * k);
     if (room) {
       if (p.room !== room.id && dark && !p.roomKicked) emit(s, "safe", { pid: p.id, text: room.name });
       p.room = room.id;
@@ -134,7 +138,7 @@ export function step(s: GameState, dt: number) {
     // Pickups
     for (let i = s.items.length - 1; i >= 0; i--) {
       const it = s.items[i];
-      if (dist(p, it) > PICK_R) continue;
+      if (dist(p, it) > PICK_R * Math.max(k, 0.4)) continue;
       if (it.kind === "battery") {
         if (p.battery > BATTERY_MAX - 10) continue; // leave it for later / the teammate
         p.battery = Math.min(BATTERY_MAX, p.battery + BATTERY_PICK);
@@ -165,7 +169,7 @@ export function step(s: GameState, dt: number) {
   // -------- escape
   if (s.exit) {
     const alive = alivePlayers(s);
-    const all = alive.length > 0 && alive.every((p) => dist(p, s.exit!) < EXIT_R);
+    const all = alive.length > 0 && alive.every((p) => dist(p, s.exit!) < EXIT_R * k);
     s.escape = all ? s.escape + dt : Math.max(0, s.escape - dt * 2);
     if (s.escape >= ESCAPE_TIME) {
       s.phase = "won";
@@ -186,6 +190,7 @@ export function step(s: GameState, dt: number) {
 
 function stepMonster(s: GameState, m: Monster, dt: number) {
   const R = s.settings.radius;
+  const k = K(s);
   const players = Object.values(s.players);
   if (m.state === "away") return;
   if (m.state === "popped") {
@@ -201,7 +206,7 @@ function stepMonster(s: GameState, m: Monster, dt: number) {
   for (const p of players) {
     if (p.down || !p.flash || p.battery <= 0) continue;
     const d = dist(p, m);
-    if (d < LIGHT_R && Math.abs(angleDiff(p.heading, bearing(p, m))) < LIGHT_CONE + 40 / Math.max(d, 1)) {
+    if (d < LIGHT_R * Math.max(k, 0.5) && Math.abs(angleDiff(p.heading, bearing(p, m))) < LIGHT_CONE + 40 / Math.max(d, 1)) {
       litBy = p;
       break;
     }
@@ -221,11 +226,12 @@ function stepMonster(s: GameState, m: Monster, dt: number) {
   m.lit = Math.max(0, m.lit - dt * 0.7);
 
   const speedUp = Math.min(0.45, (s.blackouts - 1) * 0.12);
-  const huntSpeed = 0.8 + speedUp;
-  const roamSpeed = 0.5;
+  // in small areas guests slow down, but not proportionally: they must still be scary
+  const huntSpeed = (0.8 + speedUp) * Math.sqrt(k);
+  const roamSpeed = 0.5 * Math.sqrt(k);
 
   // Party poppers lure every guest nearby.
-  const decoy = s.decoys.find((d) => dist(d, m) < 50);
+  const decoy = s.decoys.find((d) => dist(d, m) < 50 * k);
   let goal: Vec | null = null;
   let speed = roamSpeed;
   if (decoy) {
@@ -240,7 +246,7 @@ function stepMonster(s: GameState, m: Monster, dt: number) {
     for (const p of players) {
       if (p.down || isSafe(s, p) || s.t < p.invulnUntil) continue;
       const d = dist(p, m);
-      const sense = 16 + (p.flash ? 10 : 0) + s.blackouts * 2;
+      const sense = (16 + (p.flash ? 10 : 0) + s.blackouts * 2) * k;
       const keep = m.target === p.id ? sense * 1.5 : sense;
       if (d < keep && d < bestD) {
         best = p;
@@ -255,7 +261,7 @@ function stepMonster(s: GameState, m: Monster, dt: number) {
     } else {
       m.state = "roam";
       m.target = null;
-      if (dist(m, { x: m.wx, y: m.wy }) < 2) {
+      if (dist(m, { x: m.wx, y: m.wy }) < 2 * k) {
         const a = Math.random() * Math.PI * 2;
         const r = R * Math.sqrt(Math.random()) * 0.9;
         m.wx = Math.sin(a) * r;
@@ -275,7 +281,7 @@ function stepMonster(s: GameState, m: Monster, dt: number) {
   for (const r of s.rooms) {
     if (!r.unlocked) continue;
     const d = dist(m, r);
-    const keepOut = ROOM_R + 1.5;
+    const keepOut = (ROOM_R + 1.5) * k;
     if (d < keepOut && d > 0.01) {
       m.x = r.x + ((m.x - r.x) / d) * keepOut;
       m.y = r.y + ((m.y - r.y) / d) * keepOut;
@@ -284,7 +290,7 @@ function stepMonster(s: GameState, m: Monster, dt: number) {
 
   // Catching: the target has GRAB_TIME seconds to get away or light it up.
   const target = m.target ? s.players[m.target] : null;
-  if (target && m.state === "hunt" && dist(m, target) < CATCH_R) {
+  if (target && m.state === "hunt" && dist(m, target) < CATCH_R * Math.max(k, 0.45)) {
     m.grab += dt;
     if (m.grab >= GRAB_TIME) {
       target.lives -= 1;
@@ -320,11 +326,12 @@ export function applyInput(s: GameState, pid: string, x: number, y: number, head
 export function availableAction(s: GameState, pid: string): { a: ActionKind; id?: string; label: string; cost: number } | null {
   const p = s.players[pid];
   if (!p || p.down) return null;
-  const downed = Object.values(s.players).find((o) => o.id !== pid && o.down && dist(o, p) < REVIVE_R);
+  const k = K(s);
+  const downed = Object.values(s.players).find((o) => o.id !== pid && o.down && dist(o, p) < REVIVE_R * k);
   if (downed) return { a: "revive", id: downed.id, label: `REVIVE ${downed.name}`, cost: REVIVE_COST };
-  const room = s.rooms.find((r) => !r.unlocked && dist(r, p) < ACTION_R);
+  const room = s.rooms.find((r) => !r.unlocked && dist(r, p) < ACTION_R * k);
   if (room) return { a: "unlock", id: room.id, label: `UNLOCK ${room.name}`, cost: room.cost };
-  const booth = s.booths.find((b) => dist(b, p) < ACTION_R);
+  const booth = s.booths.find((b) => dist(b, p) < ACTION_R * k);
   if (booth) return { a: "booth", id: booth.id, label: "PLAY PRIZE BOOTH", cost: BOOTH_COST };
   return null;
 }
@@ -343,7 +350,7 @@ export function applyAction(s: GameState, pid: string, a: ActionKind, id?: strin
     if (p.poppers <= 0) return emit(s, "deny", { pid, text: "NO POPPERS" });
     p.poppers -= 1;
     const rad = (p.heading * Math.PI) / 180;
-    const d = { x: p.x + Math.sin(rad) * 12, y: p.y + Math.cos(rad) * 12, until: s.t + 15 };
+    const d = { x: p.x + Math.sin(rad) * 12 * K(s), y: p.y + Math.cos(rad) * 12 * K(s), until: s.t + 15 };
     s.decoys.push(d);
     emit(s, "popper", { pid, x: d.x, y: d.y });
     return;

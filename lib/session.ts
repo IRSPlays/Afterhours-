@@ -1,5 +1,5 @@
 // One object that runs a match, whether you're the host, a client, or alone.
-import { DEFAULT_SETTINGS, PLAYER_COLORS, type Settings } from "./config";
+import { DEFAULT_SETTINGS, PLAYER_COLORS, type MoveMode, type Settings } from "./config";
 import type { LatLon } from "./geo";
 import { ClientNet, HostNet } from "./net";
 import { applyAction, applyInput, createGame, newPlayer, step } from "./sim";
@@ -26,7 +26,10 @@ export class Session {
   lobby: LobbyPlayer[] = [];
   state: GameState | null = null;
   origin: LatLon | null = null;
-  simulated = false; // joystick movement instead of GPS
+  move: MoveMode = "steps";
+  get simulated() {
+    return this.move === "joystick";
+  }
   code = "";
   connected = true;
   host?: HostNet;
@@ -112,7 +115,7 @@ export class Session {
           this.lobby.push({ id: m.id, name: m.name, color });
         }
         this.state.players[m.id].connected = true;
-        this.host?.sendTo(peer, { type: "start", origin: this.origin, state: this.state });
+        this.host?.sendTo(peer, { type: "start", origin: this.origin, move: this.move, state: this.state });
       } else {
         if (!this.lobby.find((l) => l.id === m.id)) {
           if (this.lobby.length >= 4) return this.host?.sendTo(peer, { type: "kick", reason: "Game is full (4 players)." });
@@ -130,13 +133,13 @@ export class Session {
     else if (m.type === "act") applyAction(this.state, pid, m.a, m.id);
   }
 
-  start(origin: LatLon | null) {
+  start(origin: LatLon | null, move: MoveMode) {
     if (!this.isAuthority) return;
     this.origin = origin;
-    this.simulated = origin === null;
+    this.move = move;
     this.state = createGame(this.settings, this.lobby);
     this.lastSeq = this.state.seq;
-    this.host?.broadcast({ type: "start", origin, state: this.state });
+    this.host?.broadcast({ type: "start", origin, move, state: this.state });
     this.timers.push(setInterval(() => this.hostTick(), 100));
     this.onChange();
   }
@@ -160,7 +163,7 @@ export class Session {
     } else if (m.type === "start") {
       const first = !this.state;
       this.origin = m.origin;
-      this.simulated = m.origin === null;
+      this.move = m.move;
       this.state = m.state;
       this.lastSeq = m.state.seq;
       if (first) this.timers.push(setInterval(() => this.sendInput(), 200));
