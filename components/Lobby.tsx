@@ -5,6 +5,7 @@ import type { Sound } from "@/lib/audio";
 import { PACES, type MoveMode, type PaceKey } from "@/lib/config";
 import type { Sensors } from "@/lib/sensors";
 import { Session } from "@/lib/session";
+import { xrSupported } from "@/lib/xr";
 
 export type LobbyMode = "host" | "join" | "solo";
 
@@ -63,7 +64,11 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState("");
   const [enabled, setEnabled] = useState(false);
-  const [move, setMove] = useState<MoveMode>("steps");
+  const [move, setMove] = useState<MoveMode>("ar");
+  const [arOk, setArOk] = useState<boolean | null>(null);
+  useEffect(() => {
+    xrSupported().then(setArOk);
+  }, []);
   const [, force] = useState(0);
   const rerender = useCallback(() => force((n) => n + 1), []);
   const video = useRef<HTMLVideoElement>(null);
@@ -213,7 +218,14 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
                 START RECORDING <small>ALLOW</small>
               </button>
             ) : (
-              <Checks sensors={sensors} needGps={move === "gps"} needSteps={move === "steps"} />
+              <>
+                <div className="checks">
+                  <div className={`check ${arOk ? "ok" : arOk === false ? "bad" : "wait"}`}>
+                    <b>{arOk ? "✓" : arOk === false ? "✕" : "…"}</b> AR TRACKING <em>{arOk ? "SUPPORTED · BEST ACCURACY" : arOk === false ? "NOT ON THIS PHONE · PICK STEP TRACKING" : "CHECKING"}</em>
+                  </div>
+                </div>
+                <Checks sensors={sensors} needGps={move === "gps"} needSteps={move === "steps" || (move === "ar" && arOk === false)} />
+              </>
             )}
           </div>
         )}
@@ -225,15 +237,17 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
               <label>MOVEMENT</label>
               <Seg
                 value={move}
-                options={[["steps", "STEPS"], ["gps", "GPS"], ["joystick", "JOYSTICK"]]}
+                options={[["ar", "AR"], ["steps", "STEPS"], ["gps", "GPS"], ["joystick", "TEST"]]}
                 onChange={(v) => {
                   setMove(v);
-                  session.setSettings({ radius: v === "gps" ? 60 : v === "steps" ? 15 : session.settings.radius });
+                  session.setSettings({ radius: v === "gps" ? 60 : v === "joystick" ? session.settings.radius : 15 });
                 }}
               />
               <p className="tiny">
-                {move === "steps"
-                  ? "PLAYGROUNDS & SMALL SPACES · counts your real steps + compass. Everyone starts standing together in the middle."
+                {move === "ar"
+                  ? "BEST · real AR camera tracking (Android Chrome), accurate to centimetres. Each player picks AR or step tracking with a button in the game. Everyone calibrates on the same spot + landmark."
+                  : move === "steps"
+                  ? "PLAYGROUNDS & SMALL SPACES · counts your real steps + gyro. Everyone calibrates on the same spot + landmark."
                   : move === "gps"
                     ? "BIG OUTDOOR PARKS ONLY (60m+) · GPS is ±5–10m"
                     : "TESTING ON A COMPUTER · no walking needed"}

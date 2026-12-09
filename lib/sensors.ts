@@ -31,14 +31,19 @@ export class Sensors {
   gpsCount = 0;
   private watchId: number | null = null;
 
-  heading = 0; // smoothed, degrees
+  heading = 0; // smoothed compass heading, degrees from north
   rawHeading = 0;
+  // Gyro-fused heading: arbitrary zero, but steady and not thrown off by metal (playground frames!).
+  gyroHeading = 0;
+  rawGyro = 0;
+  gyro = false;
   pitch = 0; // degrees above horizon the camera is looking
   compass = false;
   private hasAbsolute = false;
 
   // Pedometer: steps from the accelerometer, for small areas where GPS is useless.
   steps = 0;
+  distance = 0; // metres walked, with stride estimated from cadence
   motion = false;
   stepSensitivity = 1; // 0.6 (sensitive) .. 1.6 (strict)
   private grav = 9.8;
@@ -46,6 +51,8 @@ export class Sensors {
   private above = false;
   private lastStep = 0;
   private motionOn = false;
+  stride = 0.62;
+  strideScale = 1;
 
   private onMotion = (e: DeviceMotionEvent) => {
     const a = e.accelerationIncludingGravity;
@@ -60,8 +67,13 @@ export class Sensors {
     const hi = 1.0 * this.stepSensitivity;
     if (!this.above && this.smooth > hi && now - this.lastStep > 280) {
       this.above = true;
+      // Faster cadence = longer stride (roughly 0.55 m slow … 0.75 m brisk).
+      const interval = this.lastStep ? (now - this.lastStep) / 1000 : 0.55;
+      const cadence = 1 / Math.min(1.2, Math.max(0.28, interval));
+      this.stride += (Math.min(0.78, Math.max(0.5, 0.25 + 0.2 * cadence)) - this.stride) * 0.3;
       this.lastStep = now;
       this.steps += 1;
+      this.distance += this.stride * this.strideScale;
     } else if (this.above && this.smooth < hi * 0.25) {
       this.above = false;
     }
@@ -149,6 +161,14 @@ export class Sensors {
     const onRel = (e: DeviceOrientationEvent) => {
       const ev = e as OrientationEvt;
       if (ev.webkitCompassHeading !== undefined || (!this.hasAbsolute && ev.absolute)) this.read(ev);
+      // Relative (gyro) orientation: Android "deviceorientation" and iOS alpha are both relative.
+      if (!ev.absolute && ev.alpha !== null && ev.beta !== null) {
+        const orient = (screen.orientation?.angle ?? 0) as number;
+        this.rawGyro = (compassFromEuler(ev.alpha ?? 0, ev.beta ?? 90, ev.gamma ?? 0) + orient + 360) % 360;
+        if (!this.gyro) this.gyroHeading = this.rawGyro;
+        this.gyro = true;
+        if (!this.compass) this.pitch = clamp((ev.beta ?? 90) - 90, -60, 60);
+      }
     };
     window.addEventListener("deviceorientationabsolute", onAbs as EventListener);
     window.addEventListener("deviceorientation", onRel);
@@ -174,6 +194,15 @@ export class Sensors {
   /** Call every frame for smooth compass. */
   update(dt: number) {
     this.heading = lerpAngle(this.heading, this.rawHeading, Math.min(1, dt * 8));
+    this.gyroHeading = lerpAngle(this.gyroHeading, this.rawGyro, Math.min(1, dt * 15));
+  }
+
+  /** Release the camera (WebXR needs it for itself). */
+  stopCamera() {
+    this.stream?.getTracks().forEach((t) => t.stop());
+    this.stream = null;
+    this.track = null;
+    this.torchSupported = false;
   }
 
   stop() {

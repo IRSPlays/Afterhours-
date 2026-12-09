@@ -407,4 +407,27 @@ canvas.fx { position: absolute; inset: 0; width: 100%; height: 100%; }
   animation: screenIn 0.3s both;
 }
 .pause .panel { gap: 10px; }
+.play.xr { background: transparent; }
+.calib {
+  position: absolute; inset: 0; z-index: 45; display: flex; flex-direction: column; justify-content: flex-end; align-items: center;
+  padding: 0 16px calc(20px + var(--safe-b)); background: linear-gradient(transparent 40%, rgba(0,0,0,0.75));
+}
+.crosshair {
+  position: absolute; left: 50%; top: 46%; width: 70px; height: 70px; transform: translate(-50%, -50%);
+  border: 2px solid rgba(127, 216, 255, 0.9); border-radius: 50%; box-shadow: 0 0 18px rgba(127,216,255,0.6);
+  animation: crossPulse 1.6s ease-in-out infinite;
+}
+.crosshair::before, .crosshair::after { content: ""; position: absolute; background: rgba(127,216,255,0.9); }
+.crosshair::before { left: 50%; top: -18px; bottom: -18px; width: 2px; transform: translateX(-50%); }
+.crosshair::after { top: 50%; left: -18px; right: -18px; height: 2px; transform: translateY(-50%); }
+@keyframes crossPulse { 50% { transform: translate(-50%, -50%) scale(1.12); } }
+.calib-panel {
+  width: min(420px, 100%); display: grid; gap: 10px; padding: 16px; background: rgba(8,7,5,0.88); border: 1px solid rgba(127,216,255,0.35);
+  animation: screenIn 0.5s both;
+}
+.calib-panel h2 { font-family: var(--display); font-size: 36px; letter-spacing: 0.04em; line-height: 1; }
+.calib-panel p { font-size: 14px; line-height: 1.5; color: #d8cfb0; }
+.calib-panel b { color: var(--ink); }
+.warn-text { color: var(--gold) !important; animation: blink 1s steps(2) infinite; }
+.ok-text { color: var(--ok) !important; }
 .tiny { font-family: var(--hud); font-size: 16px; color: var(--dim); letter-spacing: 0.08em; text-align: center; }

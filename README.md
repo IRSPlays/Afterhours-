@@ -17,8 +17,12 @@ The camera, GPS and compass only work over **HTTPS**, so deploy it before playin
 2. Go to vercel.com, choose **Add New → Project**, import the repo, and deploy (no settings needed).
 3. Open the Vercel URL on every phone.
    In the lobby, pick a **movement** mode:
-   - **STEPS** (default, for playgrounds and small spaces): the phone counts your real steps and uses the compass for direction.
-     Everyone starts standing together in the middle. Use a 10–25 m area. If positions drift, regroup in the middle and tap MENU → "I'M AT THE MIDDLE".
+   - **AR** (default, best): each player taps **START AR TRACKING** (Android Chrome with Google Play Services for AR),
+     which uses real camera tracking, accurate to centimetres. Phones without AR tap **USE STEP TRACKING** instead.
+     AR and step phones can play in the same game.
+   - **STEPS**: step counter + gyroscope, for any phone. If you move too far or not far enough, set MENU → STRIDE.
+   - Every phone **calibrates** at the start: stand on the same centre spot, aim the crosshair at the same landmark, tap CALIBRATE.
+     Take turns. If positions drift, regroup and use MENU → RE-CALIBRATE.
    - **GPS**: big outdoor parks only (60 m+), because GPS is only accurate to ±5–10 m.
    - **JOYSTICK**: testing on a computer.
 

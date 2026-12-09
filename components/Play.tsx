@@ -10,6 +10,18 @@ import type { Session } from "@/lib/session";
 import { availableAction } from "@/lib/sim";
 import type { GameEvent, GameState, Phase } from "@/lib/types";
 import { enableSensors } from "./Lobby";
+import { XRTracker, xrSupported } from "@/lib/xr";
+
+/** Visible horizontal FOV of a camera feed shown with object-fit: cover. */
+function coverFov(v: HTMLVideoElement | null, w: number, h: number) {
+  if (!v || !v.videoWidth) return 0;
+  const tanLong = Math.tan((34 * Math.PI) / 180); // typical main camera: ~68° across the long side
+  const long = Math.max(v.videoWidth, v.videoHeight);
+  const tanW = tanLong * (v.videoWidth / long);
+  const scale = Math.max(w / v.videoWidth, h / v.videoHeight);
+  const visible = w / (v.videoWidth * scale);
+  return (2 * Math.atan(tanW * visible) * 180) / Math.PI;
+}
 
 interface Hud {
   phase: Phase;
@@ -60,12 +72,26 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [shake, setShake] = useState(0);
   const [paused, setPaused] = useState(false);
-  const [needTap, setNeedTap] = useState(!sensors.stream && !sensors.cameraError && !sensors.gpsFix && !sensors.compass);
+  const [needTap, setNeedTap] = useState(session.move !== "ar" && !sensors.stream && !sensors.cameraError && !sensors.gpsFix && !sensors.compass);
+  // AR / step modes share one calibration: centre spot + common landmark.
+  const needsCal = session.move === "ar" || session.move === "steps";
+  const [calibrated, setCalibrated] = useState(!needsCal);
+  // checking/off/nosupport = waiting for the player to choose; "steps" = they chose step tracking
+  const [xrState, setXrState] = useState<"checking" | "off" | "nosupport" | "starting" | "on" | "steps">(session.move === "ar" ? "checking" : "steps");
+  const [xrError, setXrError] = useState<string | null>(null);
+  const xr = useRef<XRTracker | null>(null);
+  const yaw = useRef(0);
+  const tickRef = useRef<(ms: number) => void>(() => {});
+  const fovZoom = useRef(1);
+
+  useEffect(() => {
+    if (session.move === "ar") xrSupported().then((ok) => setXrState(ok ? "off" : "nosupport"));
+  }, [session]);
   const [hasCam, setHasCam] = useState(!!sensors.stream);
   const [bump, setBump] = useState(0);
 
   const flash = useRef(false);
-  const local = useRef({ x: 0, y: 0, simHeading: 0, joy: { x: 0, y: 0 }, gpsSeen: -1, stepsSeen: -1, tx: 0, ty: 0, keys: new Set<string>() });
+  const local = useRef({ x: 0, y: 0, simHeading: 0, joy: { x: 0, y: 0 }, gpsSeen: -1, distSeen: -1, tx: 0, ty: 0, keys: new Set<string>() });
   const particles = useRef<Particle[]>([]);
   const jump = useRef<{ at: number; tint: string } | null>(null);
   const timing = useRef({ note: 0, beat: 0, ping: 0, buzz: 0 });
@@ -272,8 +298,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
     let raf = 0;
     let last = performance.now();
     let hudAt = 0;
-    const frame = (nowMs: number) => {
-      raf = requestAnimationFrame(frame);
+    const tick = (nowMs: number) => {
       const now = nowMs / 1000;
       const dt = Math.min(0.1, (nowMs - last) / 1000);
       last = nowMs;
@@ -288,21 +313,40 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       if (k.has("arrowleft") || k.has("q")) L.simHeading -= 90 * dt;
       if (k.has("arrowright") || k.has("e")) L.simHeading += 90 * dt;
       L.simHeading = (L.simHeading + 360) % 360;
-      const heading = sensors.compass ? sensors.heading : L.simHeading;
-      const pitch = sensors.compass ? sensors.pitch : 0;
+      const X = xr.current;
+      const xrOn = !!X?.active;
+      const stepLike = !xrOn && (session.move === "steps" || session.move === "ar");
+      let heading: number, pitch: number;
+      if (xrOn) {
+        // Real AR tracking: exact position and direction straight from the camera.
+        const wv = X!.world();
+        heading = wv.heading;
+        pitch = wv.pitch ?? 0;
+        if (X!.cal) {
+          L.x = L.tx = wv.x;
+          L.y = L.ty = wv.y;
+        }
+      } else if (stepLike) {
+        // Gyro heading (steady near metal) rotated so 0° = the shared landmark.
+        const base = sensors.gyro ? sensors.gyroHeading : sensors.compass ? sensors.heading : L.simHeading;
+        heading = (base - yaw.current + 720) % 360;
+        pitch = sensors.pitch;
+      } else {
+        heading = sensors.compass ? sensors.heading : L.simHeading;
+        pitch = sensors.compass ? sensors.pitch : 0;
+      }
 
       // --- position
-      const useStick = session.simulated || (session.move === "steps" && !sensors.motion);
-      if (session.move === "steps" && sensors.motion) {
-        // pedometer dead-reckoning: each real step moves you one stride the way you're facing
-        if (L.stepsSeen < 0) L.stepsSeen = sensors.steps;
-        const n = sensors.steps - L.stepsSeen;
+      const useStick = session.simulated || (stepLike && !sensors.motion);
+      if (stepLike && sensors.motion) {
+        // pedometer dead-reckoning: each real step moves you one (cadence-based) stride the way you face
+        if (L.distSeen < 0) L.distSeen = sensors.distance;
+        const n = sensors.distance - L.distSeen;
         if (n > 0) {
-          L.stepsSeen = sensors.steps;
+          L.distSeen = sensors.distance;
           const h = (heading * Math.PI) / 180;
-          const stride = 0.65;
-          L.tx += Math.sin(h) * stride * n;
-          L.ty += Math.cos(h) * stride * n;
+          L.tx += Math.sin(h) * n;
+          L.ty += Math.cos(h) * n;
           const r = Math.hypot(L.tx, L.ty), lim = s.settings.radius;
           if (r > lim) {
             L.tx *= lim / r;
@@ -402,10 +446,12 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       if (ctx) {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         if (jump.current && now - jump.current.at > 1.7) jump.current = null;
+        const fov = coverFov(video.current, w, h);
         drawWorld({
           ctx, w, h, t: now, heading, pitch, me: { x: L.x, y: L.y }, myId: session.myId, s, dark, flashOn,
           fonts: fonts.current, particles: particles.current, jump: jump.current, radarBoost: (me?.radarUntil ?? 0) > s.t,
-          bottomInset: 0,
+          bottomInset: 0, dt, hfov: fov > 20 && fov < 120 ? fov * fovZoom.current : 0,
+          xr: xrOn && X!.cal ? (gx, gy, hm) => X!.project(gx, gy, hm, w, h) : undefined,
         });
       }
 
@@ -463,9 +509,16 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
         });
       }
     };
-    raf = requestAnimationFrame(frame);
+    tickRef.current = tick;
+    // the browser's frame loop; while AR runs, the AR session drives tick() instead
+    const loop = (ms: number) => {
+      raf = requestAnimationFrame(loop);
+      if (!xr.current?.active) tick(ms);
+    };
+    raf = requestAnimationFrame(loop);
     return () => {
       cancelAnimationFrame(raf);
+      xr.current?.end();
       removeEventListener("keydown", kd);
       removeEventListener("keyup", ku);
     };
@@ -531,6 +584,67 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
   };
   const lookEnd = () => (drag.current = null);
 
+  const startAR = async () => {
+    sound.init();
+    sound.click();
+    setXrState("starting");
+    sensors.startCompass();
+    sensors.startMotion();
+    sensors.stopCamera(); // AR needs the camera to itself
+    setHasCam(false);
+    try {
+      const t = new XRTracker();
+      xr.current = t;
+      await t.start(
+        root.current!,
+        (ms) => tickRef.current(ms),
+        () => {
+          // AR ended (e.g. back button): let the player choose again
+          xr.current = null;
+          setXrState("off");
+          setXrError("AR STOPPED · START IT AGAIN OR USE STEPS");
+          setCalibrated(false);
+          enableSensors(sensors, sound, video.current).then(() => setHasCam(!!sensors.stream));
+        },
+      );
+      setXrError(null);
+      setXrState("on");
+    } catch (e) {
+      xr.current = null;
+      setXrState("off");
+      setXrError(`AR COULDN'T START: ${((e as Error).message || "unknown").slice(0, 80)}`);
+      sound.deny();
+      await enableSensors(sensors, sound, video.current);
+      setHasCam(!!sensors.stream);
+    }
+  };
+
+  const useSteps = async () => {
+    sound.click();
+    setXrError(null);
+    setXrState("steps");
+    await enableSensors(sensors, sound, video.current);
+    setHasCam(!!sensors.stream);
+  };
+
+  const calibrate = async () => {
+    sound.init();
+    const L = local.current;
+    if (xr.current?.active) {
+      xr.current.calibrate();
+    } else {
+      if (!sensors.motion || (!sensors.gyro && !sensors.compass)) await enableSensors(sensors, sound, video.current);
+      setHasCam(!!sensors.stream);
+      yaw.current = sensors.gyro ? sensors.gyroHeading : sensors.compass ? sensors.heading : L.simHeading;
+      Object.assign(L, { x: 0, y: 0, tx: 0, ty: 0, distSeen: sensors.distance });
+    }
+    setCalibrated(true);
+    setNeedTap(false);
+    sound.unlock();
+    vibrate(60);
+    toast("CALIBRATED · LANDMARK IS STRAIGHT AHEAD", "#7fd8ff");
+  };
+
   const tapToBegin = async () => {
     await enableSensors(sensors, sound, video.current);
     setHasCam(!!sensors.stream);
@@ -545,14 +659,14 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
   return (
     <div
       ref={root}
-      className={`play ${shake ? "shake" : ""}`}
+      className={`play ${shake ? "shake" : ""} ${xrState === "on" ? "xr" : ""}`}
       onPointerDown={lookStart}
       onPointerMove={lookMove}
       onPointerUp={lookEnd}
       onPointerCancel={lookEnd}
     >
-      <video ref={video} playsInline muted autoPlay style={{ display: hasCam ? "block" : "none" }} />
-      <canvas ref={bg} className="bg" style={{ display: hasCam ? "none" : "block" }} />
+      <video ref={video} playsInline muted autoPlay style={{ display: hasCam && xrState !== "on" ? "block" : "none" }} />
+      <canvas ref={bg} className="bg" style={{ display: hasCam || xrState === "on" ? "none" : "block" }} />
       <div className="dark-layer" />
       <div className="beam-tint" />
       <canvas ref={fx} className="fx" />
@@ -750,19 +864,39 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
             <button className="btn" onClick={() => setPaused(false)}>
               RESUME <small>▶</small>
             </button>
-            {session.move === "steps" && (
+            {needsCal && (
               <>
                 <button
                   className="btn"
                   onClick={() => {
-                    Object.assign(local.current, { x: 0, y: 0, tx: 0, ty: 0 });
                     sound.click();
                     setPaused(false);
-                    toast("RE-CENTRED · YOU'RE IN THE MIDDLE", "#7fd8ff");
+                    setCalibrated(false);
                   }}
                 >
-                  I&apos;M AT THE MIDDLE <small>FIX DRIFT</small>
+                  RE-CALIBRATE <small>FIX DRIFT</small>
                 </button>
+                {xrState !== "on" && (
+                  <div className="field">
+                    <label>STRIDE · IF YOU MOVE TOO FAR / NOT FAR ENOUGH</label>
+                    <div className="seg">
+                      {([[0.8, "SHORT"], [1, "NORMAL"], [1.2, "LONG"]] as const).map(([v, l]) => (
+                        <button
+                          key={l}
+                          className={sensors.strideScale === v ? "on" : ""}
+                          onClick={() => {
+                            sensors.strideScale = v;
+                            sound.click();
+                            setPaused(false);
+                            setTimeout(() => setPaused(true));
+                          }}
+                        >
+                          {l}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <div className="field">
                   <label>STEP SENSITIVITY</label>
                   <div className="seg">
@@ -794,6 +928,27 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
             >
               ANNOUNCER <small>{sound.speech ? "ON" : "OFF"}</small>
             </button>
+            {xrState !== "on" && !session.simulated && (
+              <div className="field">
+                <label>CAMERA ALIGN · IF ITEMS SLIDE WHEN YOU TURN</label>
+                <div className="seg">
+                  {([[0.85, "NARROW"], [1, "AUTO"], [1.15, "WIDE"]] as const).map(([v, l]) => (
+                    <button
+                      key={l}
+                      className={fovZoom.current === v ? "on" : ""}
+                      onClick={() => {
+                        fovZoom.current = v;
+                        sound.click();
+                        setPaused(false);
+                        setTimeout(() => setPaused(true));
+                      }}
+                    >
+                      {l}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <button className="btn danger" onClick={onExit}>
               LEAVE GAME <small>{session.role === "host" ? "ENDS IT FOR ALL" : ""}</small>
             </button>
@@ -801,7 +956,41 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
         </div>
       )}
 
-      {needTap && (
+      {!calibrated && !ended && (
+        <div className="calib">
+          <div className="crosshair" />
+          <div className="calib-panel">
+            <div className="kicker">CALIBRATION · EVERY PHONE</div>
+            <h2>STAND ON THE CENTRE SPOT</h2>
+            <p>
+              Everyone uses the <b>same spot</b> and the <b>same landmark</b> (a tree, the slide, a gate). Stand on the spot, aim the
+              crosshair at the landmark, hold still, then tap CALIBRATE. Take turns.
+            </p>
+            {xrError && <p className="err">{xrError}</p>}
+            {(xrState === "checking" || xrState === "off" || xrState === "nosupport") && (
+              <>
+                <button className="btn primary" disabled={xrState !== "off"} onClick={startAR}>
+                  START AR TRACKING <small>{xrState === "checking" ? "CHECKING…" : xrState === "nosupport" ? "NOT ON THIS PHONE" : "MOST ACCURATE"}</small>
+                </button>
+                <button className="btn" onClick={useSteps}>
+                  USE STEP TRACKING <small>ANY PHONE</small>
+                </button>
+              </>
+            )}
+            {xrState === "starting" && <p className="tiny">STARTING AR… ALLOW THE CAMERA</p>}
+            {xrState === "on" && !xr.current?.tracking && <p className="tiny warn-text">MOVE YOUR PHONE SLOWLY SIDE TO SIDE SO IT CAN SEE THE GROUND…</p>}
+            {xrState === "on" && xr.current?.tracking && <p className="tiny ok-text">✓ AR TRACKING LOCKED · CENTIMETRE ACCURACY</p>}
+            {xrState === "steps" && <p className="tiny">STEP TRACKING · GYRO + STEP COUNTER</p>}
+            {(xrState === "on" || xrState === "steps") && (
+              <button className="btn primary" disabled={xrState === "on" && !xr.current?.tracking} onClick={calibrate}>
+                CALIBRATE <small>AIMED AT LANDMARK</small>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {needTap && calibrated && (
         <div className="pause" onClick={tapToBegin}>
           <div className="kicker">
             <span className="dot">●</span> THE GAME HAS STARTED

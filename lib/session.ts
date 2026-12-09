@@ -150,7 +150,8 @@ export class Session {
     applyInput(s, this.myId, this.pos.x, this.pos.y, this.heading, this.flash);
     step(s, 0.1);
     this.drainEvents();
-    if (++this.tick % 2 === 0) this.host?.broadcast({ type: "snap", state: s });
+    this.tick++;
+    this.host?.broadcast({ type: "snap", state: s });
   }
 
   // ------------------------------------------------------------ client side
@@ -166,7 +167,7 @@ export class Session {
       this.move = m.move;
       this.state = m.state;
       this.lastSeq = m.state.seq;
-      if (first) this.timers.push(setInterval(() => this.sendInput(), 200));
+      if (first) this.timers.push(setInterval(() => this.sendInput(), 100));
       this.onChange();
     } else if (m.type === "snap") {
       this.state = m.state;

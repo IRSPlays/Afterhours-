@@ -25,6 +25,26 @@ export interface View {
   jump: { at: number; tint: string } | null;
   radarBoost: boolean;
   bottomInset: number;
+  dt: number;
+  /** Effective horizontal field of view of the camera picture on screen (non-AR modes). */
+  hfov: number;
+  /** Real AR: project a world point h metres above ground to the screen. */
+  xr?: (gx: number, gy: number, h: number) => { x: number; y: number } | null;
+}
+
+// Network snapshots arrive ~10x a second; glide other players and guests between them.
+const shown = new Map<string, Vec>();
+function glide(id: string, target: Vec, dt: number): Vec {
+  const cur = shown.get(id);
+  if (!cur || dist(cur, target) > 6) {
+    const p = { x: target.x, y: target.y };
+    shown.set(id, p);
+    return p;
+  }
+  const k = Math.min(1, dt * 10);
+  cur.x += (target.x - cur.x) * k;
+  cur.y += (target.y - cur.y) * k;
+  return cur;
 }
 
 const deg = (r: number) => (r * 180) / Math.PI;
@@ -34,16 +54,26 @@ const smooth = (a: number, b: number, x: number) => {
 };
 
 export function project(v: View, p: Vec, heightM: number) {
-  const pxPerDeg = v.w / HFOV;
   const d = Math.max(dist(v.me, p), 1.2);
   const rel = angleDiff(v.heading, bearing(v.me, p));
+  if (v.xr) {
+    const g = v.xr(p.x, p.y, 0);
+    const top = v.xr(p.x, p.y, heightM);
+    if (!g || !top) return { d, rel, x: 0, y: 0, size: 0, visible: false };
+    return {
+      d, rel, x: g.x, y: g.y,
+      size: Math.min(v.h * 1.6, Math.hypot(g.x - top.x, g.y - top.y)),
+      visible: g.x > -v.w * 0.6 && g.x < v.w * 1.6 && g.y > -v.h && g.y < v.h * 2.5,
+    };
+  }
+  const pxPerDeg = v.w / (v.hfov || HFOV);
   const horizon = v.h * 0.5 + v.pitch * pxPerDeg;
   return {
     d, rel,
     x: v.w / 2 + rel * pxPerDeg,
     y: horizon + deg(Math.atan(1.45 / d)) * pxPerDeg,
     size: Math.min(v.h * 1.4, deg(Math.atan(heightM / d)) * pxPerDeg),
-    visible: Math.abs(rel) < HFOV / 2 + 15,
+    visible: Math.abs(rel) < (v.hfov || HFOV) / 2 + 15,
   };
 }
 
@@ -617,7 +647,8 @@ export function drawWorld(v: View) {
   }
   for (const pl of Object.values(s.players)) {
     if (pl.id === v.myId) continue;
-    const p = project(v, pl, 1.7);
+    const at = glide(pl.id, pl, v.dt);
+    const p = project(v, at, 1.7);
     if (!p.visible) continue;
     list.push({ d: p.d, draw: () => drawTeammate(v, p.x, p.y, p.size, pl.name, pl.color, p.d, pl.down, t) });
   }
@@ -626,7 +657,7 @@ export function drawWorld(v: View) {
   if (s.phase === "dark") {
     for (const m of s.monsters) {
       if (m.state === "popped" || m.state === "away") continue;
-      const p = project(v, m, 2.5);
+      const p = project(v, glide(m.id, m, v.dt), 2.5);
       if (!p.visible || p.d > 40) continue;
       const l = lightAt(v, p.rel, p.d);
       list.push({
@@ -661,7 +692,7 @@ function drawThreatEdges(v: View) {
     const warn = 20 * Math.max(scaleOf(s.settings.radius), 0.45);
     if (d > warn) continue;
     const rel = angleDiff(v.heading, bearing(v.me, m));
-    if (Math.abs(rel) < HFOV / 2 - 4) continue;
+    if (Math.abs(rel) < (v.hfov || HFOV) / 2 - 4) continue;
     const side = rel > 0 ? 1 : -1;
     const x = side > 0 ? v.w - 26 : 26;
     const y = v.h * 0.45;

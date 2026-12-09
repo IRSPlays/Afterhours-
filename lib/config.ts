@@ -35,7 +35,7 @@ export const PACES: Record<
   long: { label: "Long (7–9 min)", firstLight: [420, 540], light: [180, 240], dark: [200, 260], flicker: 15 },
 };
 
-export type MoveMode = "steps" | "gps" | "joystick";
+export type MoveMode = "ar" | "steps" | "gps" | "joystick";
 
 /** Everything distance-based shrinks for small play areas (a playground vs. a park). 40 m+ = full size. */
 export const scaleOf = (radius: number) => Math.max(0.3, Math.min(1, radius / 40));
