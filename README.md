@@ -34,6 +34,12 @@ The camera, GPS and compass only work over **HTTPS**, so deploy it before playin
      no walking, or taps **+ WALK A NEW MAP**. Maps can be renamed, walked again (the new walk replaces the old one) or
      deleted with ✕. A saved map only lines up if everyone calibrates on the same spot, aiming at the same landmark, as
      when it was walked. Clients see the map name and start spot in the lobby and on the calibration screen.
+   - **Monster pathfinding**: on a walked map, every walked spot is a node, and spots up to 2 m apart are linked
+     (gaps in the trail up to 4 m are bridged so no area is stranded). Monsters plan the shortest route with A*, re-plan about
+     once a second or when you move, and cut corners only where the straight line stays on walked ground. So they come around
+     tables, ball pits and play structures, never through them. Safe rooms are holes in the graph. A hunting monster remembers you for 10 s
+     after it last sensed you, so a route that leads away from you first (around a wall) doesn't make it give up.
+     Monsters that stop making progress re-plan. In open areas they walk straight and swing around safe rooms. Code: `lib/nav.ts`.
    - **Hiding behind walls (occlusion)**: driven only by what the camera sees, never by step tracking (which drifts).
      - **Normal camera (HIGH graphics, phones with WebGPU)**: a depth model (Depth Anything V2 Small, about 19 MB,
        downloaded once and cached) runs on the camera picture in a background worker about 5–8 times a second. It only knows

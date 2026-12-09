@@ -7,6 +7,7 @@ import { angleDiff, bearing, dist, moveToward, type Vec } from "./geo";
 import type { ActionKind, Crumb, EventKind, GameEvent, GameState, LobbyPlayer, Monster, Player } from "./types";
 import { crumbSpot, edgeSpot, generateFromCrumbs, generateWorld, makeMonsters, nearestZ, randomCrumb } from "./world";
 import { scaleOf } from "./config";
+import { forgetRoute, resetNav, steer } from "./nav";
 
 const K = (s: GameState) => scaleOf(s.settings.radius);
 
@@ -29,6 +30,7 @@ export function createGame(settings: Settings, lobby: LobbyPlayer[], saved?: Cru
   const pace = PACES[settings.pace];
   const players: Record<string, Player> = {};
   lobby.forEach((lp, i) => (players[lp.id] = newPlayer({ ...lp, color: lp.color || PLAYER_COLORS[i % 4] })));
+  resetNav();
   const s: GameState = {
     seed, settings: { ...settings }, t: 0, phase: mapped ? "mapping" : "lights", phaseStart: 0, phaseEnd: mapped ? 1e9 : rnd(...pace.firstLight),
     blackouts: 0, coins: 0, tickets: 0, escape: 0, players,
@@ -238,6 +240,10 @@ export function step(s: GameState, dt: number) {
   }
 }
 
+/** When each monster last sensed its target (host only): it keeps following the route for a while after. */
+const lastSensed = new Map<string, number>();
+const MEMORY = 10;
+
 function stepMonster(s: GameState, m: Monster, dt: number) {
   const R = s.settings.radius;
   const k = K(s);
@@ -270,6 +276,7 @@ function stepMonster(s: GameState, m: Monster, dt: number) {
       litBy.score += 150;
       litBy.pops += 1;
       Object.assign(m, { state: "popped", respawnAt: s.t + POP_RESPAWN, lit: 0, target: null });
+      forgetRoute(m.id);
     }
     return;
   }
@@ -297,13 +304,18 @@ function stepMonster(s: GameState, m: Monster, dt: number) {
       if (p.down || !p.connected || isSafe(s, p) || s.t < p.invulnUntil) continue;
       const d = dist(p, m);
       const sense = (16 + (p.flash ? 10 : 0) + s.blackouts * 2) * k;
-      const keep = m.target === p.id ? sense * 1.5 : sense;
+      // its current target: kept while in range, and for a while after (the route around a wall
+      // can lead away from you in a straight line), but not across the whole park
+      const mine = m.target === p.id;
+      if (mine && d < sense * 1.5) lastSensed.set(m.id, s.t);
+      const keep = mine ? (s.t - (lastSensed.get(m.id) ?? -99) < MEMORY ? sense * 4 : sense * 1.5) : sense;
       if (d < keep && d < bestD) {
         best = p;
         bestD = d;
       }
     }
     if (best) {
+      if (m.target !== best.id) lastSensed.set(m.id, s.t);
       m.state = "hunt";
       m.target = best.id;
       goal = best;
@@ -330,8 +342,11 @@ function stepMonster(s: GameState, m: Monster, dt: number) {
   }
 
   if (goal) {
-    const next = moveToward(m, goal, speed * dt);
-    m.facing = bearing(m, goal);
+    // follow a route along the walked paths (around tables and structures), not a straight line
+    const keepouts = s.rooms.filter((r) => r.unlocked).map((r) => ({ x: r.x, y: r.y, r: (ROOM_R + 1.5) * k }));
+    const to = steer(m.id, m, goal, s.crumbs, keepouts, s.t);
+    const next = moveToward(m, to, speed * dt);
+    if (dist(m, to) > 0.05) m.facing = bearing(m, to);
     m.x = next.x;
     m.y = next.y;
     if (s.crumbs.length) m.z = nearestZ(s.crumbs, m);
@@ -365,6 +380,7 @@ function stepMonster(s: GameState, m: Monster, dt: number) {
       }
       const p = spot(s, players);
       Object.assign(m, { ...p, state: "roam", grab: 0, target: null });
+      forgetRoute(m.id);
     }
   } else {
     m.grab = Math.max(0, m.grab - dt * 2);
