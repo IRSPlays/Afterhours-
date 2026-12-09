@@ -34,6 +34,8 @@ export interface View {
   xr?: (gx: number, gy: number, h: number) => { x: number; y: number } | null;
   /** The 3D layer draws the models; this canvas only adds labels, radar and effects. */
   three?: boolean;
+  /** The HUD draws the tracker on the staff pager instead. */
+  noRadar?: boolean;
 }
 
 /**
@@ -831,7 +833,7 @@ export function drawWorld(v: View) {
 
   if (s.phase === "dark") drawThreatEdges(v);
   drawParticles(v);
-  drawRadar(v);
+  if (!v.noRadar) drawRadar(v);
   if (v.jump && !v.three) drawJump(v);
 }
 
@@ -922,23 +924,35 @@ export function floatText(particles: Particle[], x: number, y: number, text: str
 
 // ---------------------------------------------------------------- radar
 
-function drawRadar(v: View) {
-  const { ctx, s, t } = v;
-  const R = 64;
-  const cx = 16 + R;
-  const cy = v.h - v.bottomInset - 20 - R;
+/** Motion tracker. With `o`, it draws into the staff pager's amber screen instead of the camera view. */
+export function drawRadar(v: View, o?: { ctx: CanvasRenderingContext2D; cx: number; cy: number; R: number; alarm: boolean }) {
+  const { s, t } = v;
+  const ctx = o?.ctx ?? v.ctx;
+  const R = o?.R ?? 64;
+  const cx = o ? o.cx : 16 + R;
+  const cy = o ? o.cy : v.h - v.bottomInset - 20 - R;
+  const P = o
+    ? {
+        bg: o.alarm ? "rgba(90,14,4,0.35)" : "rgba(40,20,4,0.25)", ring: o.alarm ? "rgba(255,90,42,0.6)" : "rgba(255,181,71,0.55)",
+        grid: o.alarm ? "rgba(255,90,42,0.22)" : "rgba(255,181,71,0.2)", sweep: o.alarm ? "255,90,42" : "255,181,71",
+        crumb: s.phase === "mapping" ? "rgba(255,220,140,0.6)" : "rgba(255,181,71,0.18)", me: "#ffd9a0", guest: "#ff3a1a",
+      }
+    : {
+        bg: "rgba(10,14,8,0.72)", ring: "rgba(190,220,150,0.5)", grid: "rgba(190,220,150,0.18)", sweep: "160,255,120",
+        crumb: s.phase === "mapping" ? "rgba(127,216,255,0.55)" : "rgba(190,220,150,0.16)", me: "#f2e9c9", guest: "#ff3d8f",
+      };
   const range = Math.round((v.radarBoost ? 60 : 30) * Math.max(scaleOf(s.settings.radius), 0.4));
   const sweep = (t * 180) % 360; // degrees, screen-relative (0 = up)
   ctx.save();
   ctx.translate(cx, cy);
-  ctx.fillStyle = "rgba(10,14,8,0.72)";
-  ctx.strokeStyle = "rgba(190,220,150,0.5)";
+  ctx.fillStyle = P.bg;
+  ctx.strokeStyle = P.ring;
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.arc(0, 0, R, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
-  ctx.strokeStyle = "rgba(190,220,150,0.18)";
+  ctx.strokeStyle = P.grid;
   for (const k of [0.33, 0.66]) {
     ctx.beginPath();
     ctx.arc(0, 0, R * k, 0, Math.PI * 2);
@@ -955,9 +969,9 @@ function drawRadar(v: View) {
   const sr = ((sweep - 90) * Math.PI) / 180;
   const grad = ctx.createConicGradient ? ctx.createConicGradient(sr - 0.9, 0, 0) : null;
   if (grad) {
-    grad.addColorStop(0, "rgba(160,255,120,0)");
-    grad.addColorStop(0.14, "rgba(160,255,120,0.28)");
-    grad.addColorStop(0.145, "rgba(160,255,120,0)");
+    grad.addColorStop(0, `rgba(${P.sweep},0)`);
+    grad.addColorStop(0.14, `rgba(${P.sweep},0.3)`);
+    grad.addColorStop(0.145, `rgba(${P.sweep},0)`);
     ctx.fillStyle = grad;
     ctx.fillRect(-R, -R, R * 2, R * 2);
   }
@@ -974,7 +988,7 @@ function drawRadar(v: View) {
   void ox; void oy;
   if (s.crumbs.length) {
     // the mapped walkable area
-    ctx.fillStyle = s.phase === "mapping" ? "rgba(127,216,255,0.55)" : "rgba(190,220,150,0.16)";
+    ctx.fillStyle = P.crumb;
     for (const cr of s.crumbs) {
       const q = toScreen(cr[0], cr[1]);
       if (q.x * q.x + q.y * q.y < R * R) ctx.fillRect(q.x - 1.5, q.y - 1.5, 3, 3);
@@ -1028,12 +1042,12 @@ function drawRadar(v: View) {
       // blips appear as the sweep passes and then fade
       const rel = (angleDiff(v.heading, bearing(v.me, m)) + 360) % 360;
       const since = ((sweep - rel + 360) % 360) / 360;
-      dot(m.x, m.y, "#ff3d8f", 4.5, "dot", Math.max(0, 1 - since * 1.3));
+      dot(m.x, m.y, P.guest, o ? 5 : 4.5, "dot", Math.max(0, 1 - since * 1.3));
     }
   }
   ctx.restore();
   // me
-  ctx.fillStyle = "#f2e9c9";
+  ctx.fillStyle = P.me;
   ctx.beginPath();
   ctx.moveTo(0, -7);
   ctx.lineTo(-5, 5);
@@ -1049,10 +1063,12 @@ function drawRadar(v: View) {
     ctx.arc(0, 0, (15 / range) * R, -Math.PI / 2 - half, -Math.PI / 2 + half);
     ctx.fill();
   }
-  ctx.fillStyle = "rgba(242,233,201,0.7)";
-  ctx.font = `13px ${v.fonts.hud}`;
-  ctx.textAlign = "center";
-  ctx.fillText(v.radarBoost ? `RADAR+ ${range}m` : `MOTION ${range}m`, 0, R + 14);
+  if (!o) {
+    ctx.fillStyle = "rgba(242,233,201,0.7)";
+    ctx.font = `13px ${v.fonts.hud}`;
+    ctx.textAlign = "center";
+    ctx.fillText(v.radarBoost ? `RADAR+ ${range}m` : `MOTION ${range}m`, 0, R + 14);
+  }
   ctx.restore();
 }
 

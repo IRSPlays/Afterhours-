@@ -1,11 +1,12 @@
 import type { Metadata, Viewport } from "next";
-import { Bebas_Neue, Creepster, Special_Elite, VT323 } from "next/font/google";
+import { Bebas_Neue, Creepster, Permanent_Marker, Special_Elite, VT323 } from "next/font/google";
 import "./globals.css";
 
 const display = Bebas_Neue({ variable: "--font-display", weight: "400", subsets: ["latin"] });
 const hud = VT323({ variable: "--font-hud", weight: "400", subsets: ["latin"] });
 const type = Special_Elite({ variable: "--font-type", weight: "400", subsets: ["latin"] });
 const party = Creepster({ variable: "--font-party", weight: "400", subsets: ["latin"] });
+const marker = Permanent_Marker({ variable: "--font-marker", weight: "400", subsets: ["latin"] });
 
 export const metadata: Metadata = {
   title: "AFTERHOURS — Level Fun",
@@ -24,7 +25,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${display.variable} ${hud.variable} ${type.variable} ${party.variable}`}>
+    <html lang="en" className={`${display.variable} ${hud.variable} ${type.variable} ${party.variable} ${marker.variable}`}>
       <body>{children}</body>
     </html>
   );

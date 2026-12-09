@@ -5,7 +5,7 @@ import type { Sound } from "@/lib/audio";
 import { BATTERY_MAX, ESCAPE_TIME, REVIVE_COST, ROOM_MAX, scaleOf } from "@/lib/config";
 import { angleDiff, bearing, clamp, dist, toLocal } from "@/lib/geo";
 import { PathFilter } from "@/lib/pdr";
-import { burstConfetti, drawBackdrop, drawWorld, floatText, project, shownPos, type Fonts, type Particle, type View } from "@/lib/render";
+import { burstConfetti, drawBackdrop, drawRadar, drawWorld, floatText, project, shownPos, type Fonts, type Particle, type View } from "@/lib/render";
 import { basisProjector, gyroBasis, headingBasis } from "@/lib/camera";
 import type { World3D } from "@/lib/world3d";
 import type { Sensors } from "@/lib/sensors";
@@ -55,6 +55,9 @@ interface Hud {
   accuracy: number;
   xrLost: boolean;
   crumbs: number;
+  /** motion tracker range (m) and how many guests are on it */
+  range: number;
+  contacts: number;
 }
 
 interface Card { id: number; kind: string; title: string; sub?: string; tag?: string; dur: number }
@@ -125,6 +128,116 @@ export function PopperIcon() {
   return <img src="/art/popper.svg" alt="" aria-hidden="true" />;
 }
 
+const PA: Record<Phase, string> = {
+  mapping: "PA: “Staff, walk the whole floor before we open.”",
+  lights: "PA: “The park closes soon. Please enjoy the rides.”",
+  flicker: "PA: “Pl— please rema— calm. The p—wer is fine.”",
+  dark: "ATTENTION GUESTS. THE PARTY IS STARTING =)",
+  won: "PA: “Thank you for visiting. Come back soon =)”",
+  lost: "PA: “Everyone is having FUN =)”",
+};
+
+/** Garble a digit now and then when something is close: the pager is not built for this. */
+const glitchText = (t: string, on: boolean) => (on && Math.random() < 0.25 ? t.replace(/\d/, "█") : t);
+
+/** The staff pager in your hands: tracker, counters and the three physical buttons. */
+function Pager({ hud, name, sense, trk, onLight, onPopper, onMenu }: {
+  hud: Hud; name: string; sense: string; trk: React.RefObject<HTMLCanvasElement | null>;
+  onLight: () => void; onPopper: () => void; onMenu: () => void;
+}) {
+  const dark = hud.phase === "dark";
+  const alarm = dark && hud.contacts > 0;
+  const frac = clamp(hud.battery / BATTERY_MAX, 0, 1);
+  const segs = Math.ceil(frac * 6);
+  const lives = Math.max(3, hud.lives);
+  const status = hud.safe
+    ? `SAFE ROOM ${Math.ceil(hud.roomLeft)}s`
+    : dark
+      ? `PWR ${"▮".repeat(Math.round((1 - hud.power) * 5))}${"▯".repeat(5 - Math.round((1 - hud.power) * 5))}`
+      : hud.phase === "flicker"
+        ? "PWR UNSTABLE"
+        : hud.phase === "mapping"
+          ? `MAP ${hud.crumbs} SPOTS`
+          : `${hud.clock.slice(0, 8)} · OPEN`;
+  const note = hud.phase === "mapping"
+    ? "walk EVERY path first"
+    : dark
+      ? hud.flash ? "keep it ON the face" : "DON'T LOOK AT IT"
+      : hud.phase === "flicker"
+        ? "lights going.\nfind a room??"
+        : "it only moves\nin the dark";
+  const coin = hud.signal === null ? "" : hud.signal < 6 ? " · ◎ HOT" : hud.signal < 14 ? " · ◎ WARM" : "";
+  return (
+    <div className={`pager ${alarm ? "alarm" : ""} ${hud.phase === "flicker" ? "flicker" : ""} ${dark ? "dark" : ""}`}>
+      <div className="pg-body" aria-hidden="true" />
+      <svg className="pg-crack" aria-hidden="true" viewBox="0 0 384 60" preserveAspectRatio="none">
+        <path d="M272 6 L279 19 L276 31 L284 44 M279 19 L292 24 L301 22 M276 31 L262 38" />
+      </svg>
+      <i className="pg-screw" aria-hidden="true" />
+      <i className="pg-hole" aria-hidden="true" />
+      <div className="pg-label" aria-hidden="true">FUNT█ME STAFF PAG</div>
+      <div className="pg-name">#7 ({name.slice(0, 10)})</div>
+      <div className="pg-led">
+        <span>{alarm ? "PROXIM" : hud.phase === "flicker" ? "PWR?" : "RX"}</span>
+        <i />
+      </div>
+
+      <div className="crt">
+        <canvas ref={trk} className="trk" aria-label="Motion tracker" />
+        <div className="trk-lbl">
+          {glitchText(`TRACK ${hud.range}m · ${hud.contacts ? `${hud.contacts} C0NTACT${hud.contacts > 1 ? "S" : ""}` : "CLE_R"}`, alarm)}
+        </div>
+        <div className="pg-stats">
+          <div className="row">
+            <span>TOKENS</span>
+            <b key={hud.coins} className="bumpy">{glitchText(String(hud.coins).padStart(3, "0"), alarm)}</b>
+          </div>
+          <div className="row tix">
+            <span>TICKETS</span>
+            <b>{hud.tickets}/{hud.ticketsNeeded}</b>
+          </div>
+          <div className="row">
+            <span>WRIST</span>
+            <b className="sq">{Array.from({ length: lives }, (_, i) => (i < hud.lives ? "■" : "□")).join("")}</b>
+          </div>
+          <div className={`row light ${frac < 0.17 ? "low" : ""}`}>
+            <span>LIGHT</span>
+            <b>{fmt(hud.battery)}</b>
+          </div>
+          <div className="segs" aria-hidden="true">
+            {[0, 1, 2, 3, 4, 5].map((i) => <i key={i} className={i < segs ? "on" : ""} />)}
+          </div>
+          <div className="st">{status}</div>
+          <div className="st dim">{sense}{coin}</div>
+        </div>
+        <div className="burn" aria-hidden="true">PAGE 07</div>
+        <div className="dead" aria-hidden="true" />
+        <div className="roll" aria-hidden="true" />
+        <svg className="glass" aria-hidden="true" viewBox="0 0 236 128" preserveAspectRatio="none">
+          <path d="M196 22 L183 31 L170 33 L152 46 M196 22 L209 9 L214 -2 M196 22 L215 30 L232 27 M196 22 L201 41 L195 58 L199 76 M183 31 L178 18" />
+          <circle cx="196" cy="22" r="5" />
+        </svg>
+      </div>
+      <div className="pg-tape" aria-hidden="true" />
+
+      <button
+        className={`pg-light ${hud.flash ? "on" : ""} ${frac < 0.17 ? "low" : ""} ${hud.battery <= 0 ? "empty" : ""}`}
+        onClick={onLight}
+        aria-label="Toggle flashlight"
+      >
+        <span>{hud.flash ? "LIGHT ON" : "LIGHT"}</span>
+      </button>
+      <button className="pg-pop" disabled={hud.poppers <= 0 || hud.down} onClick={onPopper} aria-label="Throw party popper">
+        <PopperIcon />×{hud.poppers}
+      </button>
+      <button className="pg-menu" onClick={onMenu}>
+        <span className="worn">ME</span>NU
+      </button>
+      <div className="sticky">{note}</div>
+    </div>
+  );
+}
+
 export default function Play({ session, sensors, sound, onExit }: { session: Session; sensors: Sensors; sound: Sound; onExit: () => void }) {
   const root = useRef<HTMLDivElement>(null);
   const glitchRef = useRef({ until: 0 });
@@ -145,6 +258,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
   const bg = useRef<HTMLCanvasElement>(null);
   const fx = useRef<HTMLCanvasElement>(null);
   const gl = useRef<HTMLCanvasElement>(null);
+  const trk = useRef<HTMLCanvasElement>(null);
   const world3d = useRef<World3D | null>(null);
   const joyKnob = useRef<HTMLElement>(null);
 
@@ -606,11 +720,26 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
             ? (gx: number, gy: number, hm: number) => X!.project(gx, gy, hm, w, h)
             : () => null // tracking lost: hide the world rather than let it drift
           : basisProjector(basis!);
-        drawWorld({
+        const vw: View = {
           ctx, w, h, t: now, heading, pitch, me: { x: L.x, y: L.y }, myId: session.myId, s, dark, flashOn,
           fonts: fonts.current, particles: particles.current, jump: jump.current, radarBoost: (me?.radarUntil ?? 0) > s.t,
-          bottomInset: 0, dt, hfov: hf, xr: proj, three: !!W3,
-        });
+          bottomInset: 0, dt, hfov: hf, xr: proj, three: !!W3, noRadar: true,
+        };
+        drawWorld(vw);
+        const tc = trk.current;
+        if (tc) {
+          const tw = tc.clientWidth, th = tc.clientHeight;
+          if (tw && tc.width !== Math.round(tw * dpr)) {
+            tc.width = Math.round(tw * dpr);
+            tc.height = Math.round(th * dpr);
+          }
+          const t2 = tc.getContext("2d");
+          if (t2 && tw) {
+            t2.setTransform(dpr, 0, 0, dpr, 0, 0);
+            t2.clearRect(0, 0, tw, th);
+            drawRadar(vw, { ctx: t2, cx: tw / 2, cy: th / 2 - 4, R: Math.min(tw, th) / 2 - 10, alarm: dark && danger > 0 });
+          }
+        }
         if (gl.current) gl.current.style.display = W3 ? "block" : "none";
         if (W3 && basis) {
           const beamK = flashOn ? (battery < 20 && Math.random() < 0.15 ? 0.3 + Math.random() * 0.5 : 1) : 0;
@@ -650,6 +779,9 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
         hudAt = nowMs;
         const hs = { ...s, players: { ...s.players, [me.id]: { ...me, x: L.x, y: L.y } } };
         let signal: number | null = null;
+        const trkRange = Math.round(((me.radarUntil ?? 0) > s.t ? 60 : 30) * Math.max(sk, 0.4));
+        let trkContacts = 0;
+        if (dark) for (const m of s.monsters) if (m.state !== "popped" && m.state !== "away" && dist(L, m) < trkRange) trkContacts++;
         for (const it of s.items) {
           if (it.kind !== "coin" && it.kind !== "bigcoin") continue;
           const d = dist(L, it);
@@ -687,6 +819,8 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           roomOffline: !!session.host && !session.host.online,
           accuracy: sensors.accuracy,
           crumbs: s.crumbs.length,
+          range: trkRange,
+          contacts: trkContacts,
           xrLost: !!xr.current?.active && !!xr.current.cal && !xr.current.tracking,
         });
       }
@@ -856,9 +990,18 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
   };
 
   const s = session.state;
+  const joyMode = session.simulated || (session.move === "steps" && !sensors.motion);
+  const paWarn = !!hud && (!hud.connected || hud.stalled || hud.roomOffline);
+  const paText = !hud
+    ? ""
+    : !hud.connected
+      ? hud.reconnecting ? "PAGER: SIGNAL LOST · RECONNECTING…" : "PAGER: HOST LOST"
+      : hud.stalled
+        ? "PAGER: HOST PAUSED · HOST, KEEP THE GAME OPEN"
+        : hud.roomOffline
+          ? "PAGER: ROOM OFFLINE · RECONNECTING"
+          : PA[hud.phase];
   const ended = hud && (hud.phase === "won" || hud.phase === "lost");
-  const batteryFrac = hud ? hud.battery / BATTERY_MAX : 1;
-  const C = 2 * Math.PI * 44;
 
   return (
     <div
@@ -891,50 +1034,14 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
 
       {hud && (
         <div className="hud">
-          <div className="hud-top">
-            <div className="rec">
-              <span className="r">REC</span>
-              <span className="clock">{hud.clock}</span>
-            </div>
-            <div className="status">
-              <span className="lvl">LEVEL FUN =)</span>
-              {hud.phase === "mapping" && <span className="ph warn">MAPPING</span>}
-              {hud.phase === "lights" && <span className="ph">PARK OPEN · SAFE</span>}
-              {hud.phase === "flicker" && <span className="ph warn">⚠ POWER UNSTABLE</span>}
-              {hud.phase === "dark" && <span className="ph bad">BLACKOUT · HIDE</span>}
-              {!hud.connected && <span className="ph bad">{hud.reconnecting ? "RECONNECTING…" : "HOST LOST"}</span>}
-              {hud.stalled && <span className="ph warn">HOST PAUSED · HOST: KEEP THE GAME OPEN</span>}
-              {hud.roomOffline && <span className="ph warn">ROOM OFFLINE · RECONNECTING</span>}
-            </div>
+          <div className="rec">
+            <span className="r">REC</span>
+            <span className="clock">{hud.clock}</span>
           </div>
-
-          <div className="pills">
-            <div className="pill" title="wristbands (lives)">
-              {Array.from({ length: Math.max(3, hud.lives) }, (_, i) => (
-                <i key={i} className={`band ${i < hud.lives ? "" : "lost"}`} />
-              ))}
-            </div>
-            <div className={`pill ${bump ? "bump" : ""}`} key={`c${bump}`}>
-              <i className="coin" /> {hud.coins}
-            </div>
-            <div className="pill tix">
-              🎟 {hud.tickets}/{hud.ticketsNeeded}
-            </div>
-            {hud.safe && (
-              <div className="pill" style={{ color: "#ffcf6e" }}>
-                SAFE {Math.ceil(hud.roomLeft)}s
-              </div>
-            )}
+          <div className={`pa ${paWarn ? "warn" : ""}`} key={paText}>
+            <span>{paText}</span>
           </div>
-
-          {hud.phase === "dark" && (
-            <div className="power">
-              POWER RESTORES IN
-              <div className="bar">
-                <i style={{ width: `${hud.power * 100}%` }} />
-              </div>
-            </div>
-          )}
+          {hud.phase === "dark" && <div className="scrawl pa-scrawl">it&apos;s not a party</div>}
 
           <div className="toasts">
             {toasts.map((t) => (
@@ -955,9 +1062,6 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
               ⌖ AT START <small>RE-AIM</small>
             </button>
           )}
-          <button className="menu-btn" onClick={() => setPaused(true)}>
-            ☰ MENU
-          </button>
 
           {hud.escape > 0 && hud.phase !== "won" && (
             <div className="escape-meter">
@@ -998,17 +1102,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
             </button>
           )}
 
-          {!(session.simulated || (session.move === "steps" && !sensors.motion)) ? (
-            <div className="signal">
-              <div className="bars">
-                {[0, 1, 2, 3, 4].map((i) => {
-                  const lvl = hud.signal === null ? 0 : hud.signal < 6 ? 5 : hud.signal < 12 ? 4 : hud.signal < 20 ? 3 : hud.signal < 30 ? 2 : 1;
-                  return <i key={i} className={i < lvl ? "on" : ""} style={{ height: 6 + i * 4 }} />;
-                })}
-              </div>
-              COIN SENSE · {xrState === "on" ? "AR TRACKING" : session.move === "gps" ? `GPS ±${Math.round(hud.accuracy)}m` : `${sensors.steps} STEPS`}
-            </div>
-          ) : (
+          {joyMode && (
             <>
               <div className="joystick" onPointerDown={joy.start} onPointerMove={joy.move} onPointerUp={joy.end} onPointerCancel={joy.end}>
                 <i ref={joyKnob} />
@@ -1017,29 +1111,15 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
             </>
           )}
 
-          <button className="popper-btn" disabled={hud.poppers <= 0 || hud.down} onClick={() => session.act("popper")}>
-            <PopperIcon /> POPPER ×{hud.poppers}
-          </button>
-
-          <button
-            className={`flash-btn ${hud.flash ? "on" : ""} ${hud.battery < 30 ? "low" : ""} ${hud.battery <= 0 ? "empty" : ""}`}
-            onClick={toggleFlash}
-            aria-label="Toggle flashlight"
-          >
-            <svg viewBox="0 0 96 96">
-              <circle cx="48" cy="48" r="44" fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="5" />
-              <circle
-                cx="48" cy="48" r="44" fill="none" strokeWidth="5" strokeLinecap="round"
-                stroke={batteryFrac < 0.17 ? "#e0241f" : batteryFrac < 0.4 ? "#ffd23f" : "#f2e9c9"}
-                strokeDasharray={`${C * batteryFrac} ${C}`}
-                style={{ transition: "stroke-dasharray 0.3s" }}
-              />
-            </svg>
-            <div className="lbl">
-              <div className="t">{fmt(hud.battery)}</div>
-              {hud.flash ? "LIGHT ON" : "LIGHT"}
-            </div>
-          </button>
+          <Pager
+            hud={hud}
+            name={s?.players[session.myId]?.name ?? "YOU"}
+            sense={joyMode ? "JOYSTICK" : xrState === "on" ? "AR LOCK" : session.move === "gps" ? `GPS ±${Math.round(hud.accuracy)}m` : `${sensors.steps} STEPS`}
+            trk={trk}
+            onLight={toggleFlash}
+            onPopper={() => session.act("popper")}
+            onMenu={() => setPaused(true)}
+          />
 
           {hud.xrLost && (
             <div className="oob" style={{ color: "#7fd8ff" }}>
@@ -1111,28 +1191,33 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       )}
 
       {paused && (
-        <div className="pause">
-          <div className="panel">
-            <h3>PAUSED · THE GAME KEEPS RUNNING</h3>
-            <h2>{session.code ? `ROOM ${session.code}` : "SOLO"}</h2>
+        <div className="pause handbook-wrap">
+          <div className="clipboard" aria-hidden="true" />
+          <div className="clip-metal" aria-hidden="true" />
+          <div className="panel handbook">
+            <div className="hb-head">
+              <h2>STAFF HANDBOOK</h2>
+              <span>FORM 7-B</span>
+            </div>
+            <h3>SHIFT ON BREAK · {hud?.clock.slice(0, 8)} · {session.code ? `ROOM ${session.code}` : "SOLO"}</h3>
             <p className="tiny">
               {session.simulated ? "JOYSTICK MODE" : session.move === "steps" ? `STEP MODE · ${sensors.steps} STEPS` : `GPS ±${Math.round(sensors.accuracy)}m`} · {sensors.compass ? "COMPASS OK" : "NO COMPASS"} ·{" "}
               {sensors.torchSupported ? "REAL TORCH" : "SCREEN LIGHT"}
             </p>
-            <button className="btn" onClick={() => setPaused(false)}>
-              RESUME <small>▶</small>
+            <button className="btn opt" onClick={() => setPaused(false)}>
+              <i className="box">✓</i> RESUME SHIFT
             </button>
             {needsCal && (
               <>
                 <button
-                  className="btn"
+                  className="btn opt"
                   onClick={() => {
                     sound.click();
                     setPaused(false);
                     setCalibrated(false);
                   }}
                 >
-                  RE-CALIBRATE <small>FIX DRIFT</small>
+                  <i className="box" /> RECALIBRATE AT START SPOT <small>FIX DRIFT</small>
                 </button>
                 {xrState !== "on" && (
                   <div className="field">
@@ -1178,14 +1263,14 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
               </>
             )}
             <button
-              className="btn"
+              className="btn opt"
               onClick={() => {
                 sound.speech = !sound.speech;
                 setPaused(false);
                 setTimeout(() => setPaused(true));
               }}
             >
-              ANNOUNCER <small>{sound.speech ? "ON" : "OFF"}</small>
+              <i className="box">{sound.speech ? "✓" : ""}</i> ANNOUNCER <small>{sound.speech ? "ON" : "OFF"}</small>
             </button>
             {xrState !== "on" && !session.simulated && (
               <div className="field">
@@ -1227,9 +1312,26 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
                 ))}
               </div>
             </div>
-            <button className="btn danger" onClick={onExit}>
-              LEAVE GAME <small>{session.role === "host" ? "ENDS IT FOR ALL" : ""}</small>
+            {s && (
+              <div className="rota">
+                <h4>TONIGHT&apos;S ROTA</h4>
+                {Object.values(s.players).map((p) => {
+                  const mine = p.id === session.myId;
+                  const d = Math.round(Math.hypot(p.x - local.current.x, p.y - local.current.y));
+                  return (
+                    <div key={p.id} className={!p.connected ? "gone" : ""}>
+                      <span style={{ color: p.color }}>{p.name}{mine ? " (YOU)" : ""}</span>
+                      <em>{!p.connected ? "NO SIGNAL" : p.down ? "AT THE PARTY" : mine ? "ON BREAK" : `FLOOR · ${d}m`}</em>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            <button className="btn opt danger" onClick={onExit}>
+              <i className="box" /> CLOCK OUT / LEAVE <small>{session.role === "host" ? "ENDS IT FOR ALL" : ""}</small>
             </button>
+            <div className="stamp" aria-hidden="true">ON BREAK</div>
+            <p className="hb-foot">The park keeps going while you read this.</p>
           </div>
         </div>
       )}

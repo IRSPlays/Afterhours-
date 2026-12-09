@@ -73,7 +73,7 @@ export default function Title(props: { name: string; setName: (s: string) => voi
     <>
       <div className="wallpaper" />
       <PeekingGuest />
-      <main className="screen">
+      <main className="screen home">
         <div className="kicker">
           <span className="dot">●</span> REC · TAPE 07 · FOUND FOOTAGE
         </div>
@@ -86,25 +86,72 @@ export default function Title(props: { name: string; setName: (s: string) => voi
           the funfair that never closes. the lights don&apos;t stay on forever.
         </p>
 
-        <div className="menu">
-          <div className="field">
-            <label htmlFor="nm">YOUR NAME</label>
-            <input id="nm" maxLength={12} value={props.name} placeholder="GUEST" onChange={(e) => {
-                props.onKey?.();
-                props.setName(e.target.value.toUpperCase());
-              }} />
+        <div className="pa home-pa">
+          <span>PA: “The park is now closed. Staff, please report for your shift.”</span>
+        </div>
+        <div className="scrawl home-scrawl">don&apos;t take the night shift</div>
+
+        <div className="pager home-pager">
+          <div className="pg-body" aria-hidden="true" />
+          <svg className="pg-crack" aria-hidden="true" viewBox="0 0 384 60" preserveAspectRatio="none">
+            <path d="M272 6 L279 19 L276 31 L284 44 M279 19 L292 24 L301 22 M276 31 L262 38" />
+          </svg>
+          <i className="pg-screw" aria-hidden="true" />
+          <i className="pg-hole" aria-hidden="true" />
+          <div className="pg-label" aria-hidden="true">FUNT█ME STAFF PAG</div>
+          <div className="pg-name">#7 ({props.name.trim() || "NEW HIRE"})</div>
+          <div className="pg-led">
+            <span>RX</span>
+            <i />
           </div>
-          <button className="btn primary" onClick={() => props.onGo("host")}>
-            HOST A GAME <small>2–4 PHONES</small>
-          </button>
-          <button className="btn" onClick={() => props.onGo("join")}>
-            JOIN A GAME <small>ENTER CODE</small>
-          </button>
-          <button className="btn" onClick={() => props.onGo("solo")}>
-            PLAY ALONE <small>SOLO / PRACTICE</small>
-          </button>
-          <button className="btn slim" onClick={props.onHowTo}>
-            HOW TO SURVIVE <small>READ FIRST</small>
+
+          <label className="crt home-crt" htmlFor="nm">
+            <span className="hc-k">NEW SHIFT · WRITE YOUR NAME</span>
+            <span className="hc-in">
+              &gt;
+              <input
+                id="nm"
+                maxLength={12}
+                value={props.name}
+                placeholder="GUEST"
+                autoComplete="off"
+                onChange={(e) => {
+                  props.onKey?.();
+                  props.setName(e.target.value.toUpperCase());
+                }}
+              />
+            </span>
+            <span className="hc-sub">PM 11:47 · PARK CLOSED · 2–4 STAFF</span>
+            <span className="burn" aria-hidden="true">PAGE 07</span>
+            <span className="dead" aria-hidden="true" />
+            <span className="roll" aria-hidden="true" />
+            <svg className="glass" aria-hidden="true" viewBox="0 0 236 128" preserveAspectRatio="none">
+              <path d="M196 22 L183 31 L170 33 L152 46 M196 22 L209 9 L214 -2 M196 22 L215 30 L232 27 M196 22 L201 41 L195 58 L199 76 M183 31 L178 18" />
+              <circle cx="196" cy="22" r="5" />
+            </svg>
+          </label>
+          <div className="pg-tape" aria-hidden="true" />
+
+          <div className="home-btns">
+            <button className="hb hb-host" onClick={() => props.onGo("host")}>
+              <span>HOST A GAME</span>
+              <small>2–4 PHONES</small>
+            </button>
+            <div className="hb-row">
+              <button className="hb" onClick={() => props.onGo("join")}>
+                <span>JOIN A GAME</span>
+                <small>ENTER CODE</small>
+              </button>
+              <button className="hb" onClick={() => props.onGo("solo")}>
+                <span>PLAY ALONE</span>
+                <small>PRACTICE</small>
+              </button>
+            </div>
+          </div>
+          <button className="sticky home-howto" onClick={props.onHowTo}>
+            HOW TO SURVIVE
+            <br />
+            <small>read this first!!</small>
           </button>
         </div>
       </main>
