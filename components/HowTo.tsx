@@ -6,8 +6,9 @@ const memos: { h: string; body: React.ReactNode; r: string }[] = [
     r: "-0.8deg",
     body: (
       <p>
-        Your phone is a camcorder. Walk around a real park with your team. The game puts coins, batteries, doors and
-        <i> other things</i> into the camera view using GPS and your compass. Turn your body to look around.
+        Your phone is a camcorder. Walk around a real playground with your team. The game counts your steps and
+        watches which way you turn, and puts coins, batteries, doors and <i>other things</i> into the camera view as
+        real 3D objects. Everyone starts on the same spot and calibrates together. Turn your body to look around.
       </p>
     ),
   },
@@ -30,19 +31,19 @@ const memos: { h: string; body: React.ReactNode; r: string }[] = [
       <ul>
         <li>It happens without warning after 5+ minutes. The lights flicker first.</li>
         <li>The camera goes dark. Only your flashlight shows things.</li>
-        <li>The Guests come out. Listen: their music box gets louder and pans left or right toward them. Your heart beats faster when one is close.</li>
+        <li>The Party Poopers come out. Listen: their music box gets louder and pans left or right toward them. Your heart beats faster when one is close.</li>
         <li>Red blips on the motion radar and arrows at the edge of the screen show where they are.</li>
       </ul>
     ),
   },
   {
-    h: "HOW TO SURVIVE A GUEST",
+    h: "HOW TO SURVIVE A PARTY POOPER",
     r: "0.9deg",
     body: (
       <ul>
         <li><b>Shine your light on it.</b> It freezes. Hold the beam for 2–3 seconds and it pops into confetti.</li>
         <li>But light attracts them from further away. Use it carefully.</li>
-        <li>Walk away. They are slow, but they never stop.</li>
+        <li>Walk away. They are slow, but they never stop. If it turns its head all the way round to look at you, it has noticed you.</li>
         <li>Hide in an unlocked room. It only protects you for 45 seconds per blackout.</li>
         <li>Throw a Party Popper to lure them away.</li>
       </ul>

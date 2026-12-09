@@ -65,9 +65,12 @@ Move with WASD, turn with the arrow keys or by dragging, and press F for the fla
 | Peer-to-peer networking | `lib/net.ts`, `lib/session.ts` |
 | Camera, torch, compass, gyro, step detector | `lib/sensors.ts` |
 | Path-matching filter for step tracking | `lib/pdr.ts` |
-| "Fake AR": drawing things over the camera by bearing and distance | `lib/render.ts` |
+| 3D AR layer (three.js): real lit models over the camera — gold coins, batteries, golden tickets, STAFF ONLY doors, prize booths, the EXIT, dropped party poppers — with park lighting by day and your flashlight as a real spotlight (with shadows on HIGH) at night | `lib/world3d.ts` |
+| The Party Pooper: a 3D monster built and animated in code (balloon head with a marker-drawn face, pinstriped party suit, party blower that unrolls when it hunts, head that snaps round to watch you), plus the 3D jumpscare and the title-screen peek | `lib/pooper.ts`, `lib/title3d.ts` |
+| One camera model shared by the 2D labels and the 3D layer, so labels sit on the models | `lib/camera.ts` |
+| Labels, radar, particles, and the 2D fallback drawings if WebGL isn't available | `lib/render.ts` |
 | Sound: real CC0 recordings (music, ambience, effects) mixed with WebAudio, plus menu ambience (room tone, wind, a distant slowed-down ride, rare sounds) and UI sounds (typewriter, REC beep, VHS tape, paper) | `lib/audio.ts`, `public/sfx/` ([credits](public/sfx/CREDITS.md)) |
-| Look: CC0 textures (stained wallpaper, carpet, paper memos), camcorder overlay (film scratches, lens smudge, scanlines, colour fringing that grows as a guest gets close, tracking glitches) | `app/globals.css`, `public/tex/` ([credits](public/tex/CREDITS.md)) |
+| Look: CC0 textures (stained wallpaper, carpet, paper memos), camcorder overlay (film scratches, lens smudge, scanlines, colour fringing that grows as a Party Pooper gets close, tracking glitches) | `app/globals.css`, `public/tex/` ([credits](public/tex/CREDITS.md)) |
 | Party popper art (Twemoji, CC-BY 4.0) | `public/art/` ([credits](public/art/CREDITS.md)) |
 | Screens | `components/` |
 

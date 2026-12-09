@@ -4,25 +4,42 @@ import { useEffect, useRef } from "react";
 import { drawGuest } from "@/lib/render";
 import { perf } from "@/lib/perf";
 import type { LobbyMode } from "./Lobby";
+import type { TitleScene } from "@/lib/title3d";
 
-/** A guest that slowly leans into frame at the edge of the title screen, then slips away. */
+/** The Party Pooper slowly leans into frame at the edge of the title screen, then slips away.
+ *  3D when WebGL is there; the old 2D drawing otherwise (or until three.js has loaded). */
 function PeekingGuest() {
   const ref = useRef<HTMLCanvasElement>(null);
+  const ref3 = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const c = ref.current!;
     const ctx = c.getContext("2d")!;
     let raf = 0;
+    let scene: TitleScene | null = null;
+    let dead = false;
+    import("@/lib/title3d")
+      .then(({ TitleScene }) => {
+        if (dead || !ref3.current) return;
+        scene = TitleScene.create(ref3.current, perf.low);
+        if (scene) ctx.clearRect(0, 0, c.width, c.height);
+      })
+      .catch(() => {});
     const t0 = performance.now();
     const frame = (now: number) => {
-      const dpr = perf.low ? 1 : Math.min(2, window.devicePixelRatio || 1);
       const w = innerWidth, h = innerHeight;
+      const t = (now - t0) / 1000;
+      if (scene) {
+        scene.render(t, w, h);
+        raf = requestAnimationFrame(frame);
+        return;
+      }
+      const dpr = perf.low ? 1 : Math.min(2, window.devicePixelRatio || 1);
       if (c.width !== w * dpr) {
         c.width = w * dpr;
         c.height = h * dpr;
       }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
-      const t = (now - t0) / 1000;
       const cycle = t % 14;
       // lean in between 5s and 10s, otherwise hidden
       const lean = cycle < 5 ? 0 : cycle < 7 ? (cycle - 5) / 2 : cycle < 9.5 ? 1 : cycle < 10 ? 1 - (cycle - 9.5) / 0.5 : 0;
@@ -37,9 +54,18 @@ function PeekingGuest() {
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      dead = true;
+      cancelAnimationFrame(raf);
+      scene?.dispose();
+    };
   }, []);
-  return <canvas ref={ref} className="title-canvas" style={{ width: "100%", height: "100%" }} />;
+  return (
+    <>
+      <canvas ref={ref} className="title-canvas" style={{ width: "100%", height: "100%" }} />
+      <canvas ref={ref3} className="title-canvas" style={{ width: "100%", height: "100%" }} />
+    </>
+  );
 }
 
 export default function Title(props: { name: string; setName: (s: string) => void; onGo: (m: LobbyMode) => void; onHowTo: () => void; onKey?: () => void }) {

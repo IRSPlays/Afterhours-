@@ -54,4 +54,4 @@ export const DEFAULT_SETTINGS: Settings = { layout: "map", radius: 15, monsters:
 
 export const PLAYER_COLORS = ["#7fd8ff", "#ffb347", "#c39bff", "#7dffa8"];
 export const GUEST_TINTS = ["#ff4fa3", "#3fd0ff", "#ffd23f", "#9b6bff", "#ff7a3f"];
-export const GUEST_NAMES = ["THE HOST", "A GUEST", "THE TWINS", "THE BIRTHDAY BOY", "PLUS-ONE"];
+export const GUEST_NAMES = ["THE HOST", "THE PARTY POOPER", "THE TWINS", "THE BIRTHDAY BOY", "PLUS-ONE"];

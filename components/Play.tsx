@@ -5,7 +5,9 @@ import type { Sound } from "@/lib/audio";
 import { BATTERY_MAX, ESCAPE_TIME, REVIVE_COST, ROOM_MAX, scaleOf } from "@/lib/config";
 import { angleDiff, bearing, clamp, dist, toLocal } from "@/lib/geo";
 import { PathFilter } from "@/lib/pdr";
-import { burstConfetti, orientationProjector, drawBackdrop, drawWorld, floatText, project, type Fonts, type Particle, type View } from "@/lib/render";
+import { burstConfetti, drawBackdrop, drawWorld, floatText, project, shownPos, type Fonts, type Particle, type View } from "@/lib/render";
+import { basisProjector, gyroBasis, headingBasis } from "@/lib/camera";
+import type { World3D } from "@/lib/world3d";
 import type { Sensors } from "@/lib/sensors";
 import type { Session } from "@/lib/session";
 import { availableAction, MAX_CRUMBS, MIN_CRUMBS } from "@/lib/sim";
@@ -126,9 +128,24 @@ export function PopperIcon() {
 export default function Play({ session, sensors, sound, onExit }: { session: Session; sensors: Sensors; sound: Sound; onExit: () => void }) {
   const root = useRef<HTMLDivElement>(null);
   const glitchRef = useRef({ until: 0 });
+  // the 3D layer loads in the background; until it's ready (or if WebGL is missing) the 2D drawings are used
+  useEffect(() => {
+    let dead = false;
+    import("@/lib/world3d").then(({ World3D }) => {
+      if (dead || !gl.current) return;
+      world3d.current = World3D.create(gl.current, perf.low);
+    }).catch(() => {});
+    return () => {
+      dead = true;
+      world3d.current?.dispose();
+      world3d.current = null;
+    };
+  }, []);
   const video = useRef<HTMLVideoElement>(null);
   const bg = useRef<HTMLCanvasElement>(null);
   const fx = useRef<HTMLCanvasElement>(null);
+  const gl = useRef<HTMLCanvasElement>(null);
+  const world3d = useRef<World3D | null>(null);
   const joyKnob = useRef<HTMLElement>(null);
 
   const [hud, setHud] = useState<Hud | null>(null);
@@ -300,7 +317,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           sound.lightsOn();
           setTimeout(() => sound.say("Power restored. Thank you for your patience."), 600);
           flash.current = false;
-          showCard({ kind: "lights", tag: `SURVIVED BLACKOUT #${e.n}`, title: "LIGHTS ON", sub: "The guests have gone back to the party. You're safe — for now. Flashlight off to save battery.", dur: 3.8 });
+          showCard({ kind: "lights", tag: `SURVIVED BLACKOUT #${e.n}`, title: "LIGHTS ON", sub: "The Party Poopers have gone back to the party. You're safe — for now. Flashlight off to save battery.", dur: 3.8 });
           break;
         case "mapdone":
           sound.unlock();
@@ -340,7 +357,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
     fonts.current = { hud: f("--font-hud", "monospace"), type: f("--font-type", "monospace"), display: f("--font-display", "sans-serif"), party: f("--font-party", "cursive") };
     if (video.current) sensors.attach(video.current);
     // debug handle for testing (open the page with ?debug)
-    if (location.search.includes("debug")) Object.assign(window, { __afterhours: session, __sound: sound });
+    if (location.search.includes("debug")) Object.assign(window, { __afterhours: session, __sound: sound, __w3d: world3d });
     setHasCam(!!sensors.stream);
 
     const st = session.state;
@@ -578,18 +595,27 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
         const fov = coverFov(video.current, w, h);
         const hf = fov > 20 && fov < 120 ? fov * fovZoom.current : 0;
         const eu = projYaw !== null && sensors.stream ? sensors.eulerDelayed() : null;
+        const W3 = xrOn ? null : world3d.current;
+        const basis = xrOn
+          ? null
+          : eu
+            ? gyroBasis(eu, projYaw!, { x: L.x, y: L.y }, w, h, hf, sensors.height * 0.82)
+            : headingBasis(heading, pitch, { x: L.x, y: L.y }, w, h, hf);
         const proj = xrOn
           ? X!.cal && X!.tracking
             ? (gx: number, gy: number, hm: number) => X!.project(gx, gy, hm, w, h)
             : () => null // tracking lost: hide the world rather than let it drift
-          : eu
-            ? orientationProjector(eu, projYaw!, { x: L.x, y: L.y }, w, h, hf, sensors.height * 0.82)
-            : undefined;
+          : basisProjector(basis!);
         drawWorld({
           ctx, w, h, t: now, heading, pitch, me: { x: L.x, y: L.y }, myId: session.myId, s, dark, flashOn,
           fonts: fonts.current, particles: particles.current, jump: jump.current, radarBoost: (me?.radarUntil ?? 0) > s.t,
-          bottomInset: 0, dt, hfov: hf, xr: proj,
+          bottomInset: 0, dt, hfov: hf, xr: proj, three: !!W3,
         });
+        if (gl.current) gl.current.style.display = W3 ? "block" : "none";
+        if (W3 && basis) {
+          const beamK = flashOn ? (battery < 20 && Math.random() < 0.15 ? 0.3 + Math.random() * 0.5 : 1) : 0;
+          W3.render({ basis, s, t: now, dt, dark, flashOn, beam: beamK, jump: jump.current, shown: shownPos });
+        }
       }
 
       // --- sound
@@ -847,6 +873,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       <canvas ref={bg} className="bg" style={{ display: hasCam || xrState === "on" ? "none" : "block" }} />
       <div className="dark-layer" />
       <div className="beam-tint" />
+      <canvas ref={gl} className="gl" />
       <canvas ref={fx} className="fx" />
       <div className="danger" />
       <div className="static-layer grain-img" />

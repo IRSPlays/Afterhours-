@@ -4,6 +4,7 @@ import { HFOV, LIGHT_CONE, POP_TIME, VIEW_DIST, GRAB_TIME, scaleOf } from "./con
 import { angleDiff, bearing, dist, type Vec } from "./geo";
 import type { GameState, Monster } from "./types";
 import { perf } from "./perf";
+import { basisProjector, gyroBasis } from "./camera";
 
 export interface Particle {
   x: number; y: number; vx: number; vy: number; life: number; max: number;
@@ -31,6 +32,8 @@ export interface View {
   hfov: number;
   /** Real AR: project a world point h metres above ground to the screen. */
   xr?: (gx: number, gy: number, h: number) => { x: number; y: number } | null;
+  /** The 3D layer draws the models; this canvas only adds labels, radar and effects. */
+  three?: boolean;
 }
 
 /**
@@ -41,26 +44,7 @@ export interface View {
 export function orientationProjector(
   e: { a: number; b: number; g: number }, yaw: number, me: Vec, w: number, h: number, hfov: number, eye = 1.4,
 ) {
-  const r = Math.PI / 180;
-  const cA = Math.cos(e.a * r), sA = Math.sin(e.a * r);
-  const cB = Math.cos(e.b * r), sB = Math.sin(e.b * r);
-  const cG = Math.cos(e.g * r), sG = Math.sin(e.g * r);
-  // W3C DeviceOrientation: R = Rz(alpha) · Rx(beta) · Ry(gamma); columns = device axes in earth frame
-  const R00 = cA * cG - sA * sB * sG, R01 = -cB * sA, R02 = cG * sA * sB + cA * sG;
-  const R10 = cG * sA + cA * sB * sG, R11 = cA * cB, R12 = sA * sG - cA * cG * sB;
-  const R20 = -cB * sG, R21 = sB, R22 = cB * cG;
-  const cy = Math.cos(yaw * r), sy = Math.sin(yaw * r);
-  const f = w / 2 / Math.tan(((hfov || HFOV) / 2) * r);
-  return (gx: number, gy: number, hm: number) => {
-    const dx = gx - me.x, dy = gy - me.y;
-    const east = dx * cy + dy * sy, north = -dx * sy + dy * cy, up = hm - eye;
-    const x = R00 * east + R10 * north + R20 * up;
-    const y = R01 * east + R11 * north + R21 * up;
-    const z = R02 * east + R12 * north + R22 * up;
-    const depth = -z; // the camera looks out of the back of the phone (−z)
-    if (depth < 0.15) return null;
-    return { x: w / 2 + (f * x) / depth, y: h / 2 - (f * y) / depth };
-  };
+  return basisProjector(gyroBasis(e, yaw, me, w, h, hfov, eye));
 }
 
 // Network snapshots arrive ~10x a second; glide other players and guests between them.
@@ -77,6 +61,11 @@ function glide(id: string, target: Vec, dt: number): Vec {
   cur.x += (target.x - cur.x) * k;
   cur.y += (target.y - cur.y) * k;
   return cur;
+}
+
+/** Where a glided thing is being shown this frame (read-only; drawWorld advances it). */
+export function shownPos(id: string): (Vec & { z?: number }) | undefined {
+  return shown.get(id);
 }
 
 const deg = (r: number) => (r * 180) / Math.PI;
@@ -736,7 +725,9 @@ export function drawWorld(v: View) {
       draw: () => {
         ctx.save();
         ctx.globalAlpha = it.kind === "ticket" ? 1 : fade(p.d) * smooth(range, range * 0.75, p.d);
-        if (it.kind === "ticket") {
+        if (v.three) {
+          if (it.kind === "ticket") label(v, p.x, p.y - Math.max(p.size, 26) * 1.8, `GOLDEN TICKET · ${Math.round(p.d)}m`, "#ffd54a", 15);
+        } else if (it.kind === "ticket") {
           // pillar of light so you can find it across the park
           const g = ctx.createLinearGradient(0, 0, 0, p.y);
           g.addColorStop(0, "rgba(255,215,80,0)");
@@ -756,16 +747,27 @@ export function drawWorld(v: View) {
   for (const r of s.rooms) {
     const p = project(v, r, 2.2);
     if (!p.visible || p.d > 90) continue;
+    if (v.three) {
+      const l = r.unlocked ? 1 : lightAt(v, p.rel, p.d) + 0.25;
+      list.push({ d: p.d, draw: () => label(v, p.x, p.y - p.size * 1.12, `${r.name} · ${Math.round(p.d)}m${r.unlocked ? " · SAFE" : ` · 🔒${r.cost}`}`, r.unlocked ? "#ffd58a" : "#f2e9c9", 15, Math.max(0.6, l)) });
+      continue;
+    }
     list.push({ d: p.d, draw: () => drawDoor(v, p.x, p.y, Math.max(p.size, 34), r.unlocked, r.name, r.cost, p.d, r.unlocked ? 1 : lightAt(v, p.rel, p.d) + 0.25) });
   }
   for (const b of s.booths) {
     const p = project(v, b, 2.4);
     if (!p.visible || p.d > 90) continue;
+    if (v.three) {
+      const l = lightAt(v, p.rel, p.d) + 0.3;
+      list.push({ d: p.d, draw: () => label(v, p.x, p.y - p.size * 1.12, `PRIZE BOOTH · ${Math.round(p.d)}m · 3◎`, "#ffd94a", 15, Math.max(0.6, l)) });
+      continue;
+    }
     list.push({ d: p.d, draw: () => drawBooth(v, p.x, p.y, Math.max(p.size, 36), t, p.d, lightAt(v, p.rel, p.d) + 0.3) });
   }
   if (s.exit) {
     const p = project(v, s.exit, 2.6);
-    if (p.visible) list.push({ d: p.d, draw: () => drawExit(v, p.x, p.y, Math.max(p.size, 40), t, p.d) });
+    if (p.visible && v.three) list.push({ d: p.d, draw: () => label(v, p.x, p.y - p.size * 1.25, `EXIT · ${Math.round(p.d)}m`, "#7dffa8", 17) });
+    else if (p.visible) list.push({ d: p.d, draw: () => drawExit(v, p.x, p.y, Math.max(p.size, 40), t, p.d) });
   }
   for (const dcy of s.decoys) {
     const p = project(v, dcy, 0.6);
@@ -773,6 +775,10 @@ export function drawWorld(v: View) {
     list.push({
       d: p.d,
       draw: () => {
+        if (v.three) {
+          label(v, p.x, p.y - Math.max(p.size, 18) * 1.6, "PARTY POPPER", "#ff9fd0", 14);
+          return;
+        }
         ctx.save();
         drawPopperProp(ctx, p.x, p.y, Math.max(p.size, 18), t);
         for (let i = 0; i < 8; i++) {
@@ -803,6 +809,10 @@ export function drawWorld(v: View) {
       list.push({
         d: p.d,
         draw: () => {
+          if (v.three) {
+            if (p.d < 14 && l > 0.3) label(v, p.x, p.y - p.size * 1.12, `${m.name} · ${Math.round(p.d)}m`, "#ff6fb5", 14);
+            return;
+          }
           ctx.save();
           ctx.globalAlpha = fade(p.d);
           drawGuest(ctx, p.x, p.y, p.size, {
@@ -816,12 +826,13 @@ export function drawWorld(v: View) {
     }
   }
 
-  list.sort((a, b) => b.d - a.d).forEach((x) => x.draw());
+  // during the 3D jumpscare nothing else should be on screen
+  if (!(v.three && v.jump && t - v.jump.at < 1.5)) list.sort((a, b) => b.d - a.d).forEach((x) => x.draw());
 
   if (s.phase === "dark") drawThreatEdges(v);
   drawParticles(v);
   drawRadar(v);
-  if (v.jump) drawJump(v);
+  if (v.jump && !v.three) drawJump(v);
 }
 
 function drawThreatEdges(v: View) {

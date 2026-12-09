@@ -320,7 +320,7 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
               </div>
             )}
             <div className="field">
-              <label>GUESTS</label>
+              <label>PARTY POOPERS</label>
               <Seg value={s.monsters} options={[[1, "1"], [2, "2"], [3, "3"], [4, "4"]]} onChange={(v) => session.setSettings({ monsters: v })} />
             </div>
             <div className="field">

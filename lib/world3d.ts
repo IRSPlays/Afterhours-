@@ -1,0 +1,766 @@
+// The 3D layer: real lit models drawn over the camera picture with WebGL (three.js).
+// The 2D canvas above it keeps the labels, radar and particles. If WebGL isn't available the
+// game falls back to the old 2D drawings, so this file is allowed to fail.
+//
+// Performance: one renderer, shared geometry/materials, instanced coins, one shadow-casting
+// light only on HIGH graphics, pixel ratio capped (1 on LOW), and nothing drawn that is out of range.
+import * as THREE from "three";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { GRAB_TIME, LIGHT_CONE, POP_TIME, scaleOf } from "./config";
+import type { CamBasis } from "./camera";
+import type { GameState } from "./types";
+import { Pooper, pooperKit } from "./pooper";
+
+export interface Frame3D {
+  basis: CamBasis;
+  s: GameState;
+  t: number;
+  dt: number;
+  dark: boolean;
+  flashOn: boolean;
+  /** 0..1 flashlight strength (flickers when the battery is low). */
+  beam: number;
+  jump: { at: number; tint: string } | null;
+  /** Smoothed positions of moving things (from the 2D layer's glide). */
+  shown: (id: string) => { x: number; y: number; z?: number } | undefined;
+}
+
+// ------------------------------------------------------------------ painted textures
+
+function tex(w: number, h: number, paint: (c: CanvasRenderingContext2D, w: number, h: number) => void, color = true) {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  paint(c.getContext("2d")!, w, h);
+  const t = new THREE.CanvasTexture(c);
+  if (color) t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+function grime(c: CanvasRenderingContext2D, w: number, h: number, n = 300, a = 0.12) {
+  for (let i = 0; i < n; i++) {
+    c.fillStyle = `rgba(20,14,8,${Math.random() * a})`;
+    c.beginPath();
+    c.ellipse(Math.random() * w, Math.random() * h, 1 + Math.random() * w * 0.06, 1 + Math.random() * h * 0.04, Math.random() * 3, 0, Math.PI * 2);
+    c.fill();
+  }
+}
+
+function coinFace() {
+  return tex(256, 256, (c) => {
+    const g = c.createRadialGradient(110, 100, 10, 128, 128, 128);
+    g.addColorStop(0, "#fff2b0");
+    g.addColorStop(0.6, "#e8b53a");
+    g.addColorStop(1, "#9a6a12");
+    c.fillStyle = g;
+    c.fillRect(0, 0, 256, 256);
+    c.strokeStyle = "rgba(90,55,5,0.8)";
+    c.lineWidth = 10;
+    c.beginPath();
+    c.arc(128, 128, 108, 0, Math.PI * 2);
+    c.stroke();
+    // embossed =) smiley
+    c.fillStyle = "rgba(90,55,5,0.85)";
+    c.font = "bold 120px Impact, sans-serif";
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.save();
+    c.translate(128, 132);
+    c.rotate(Math.PI / 2);
+    c.fillText("=)", 0, 0);
+    c.restore();
+    for (let i = 0; i < 24; i++) {
+      c.save();
+      c.translate(128, 128);
+      c.rotate((i / 24) * Math.PI * 2);
+      c.fillRect(-2, -122, 4, 10);
+      c.restore();
+    }
+  });
+}
+
+function batteryLabel() {
+  return tex(256, 128, (c, w, h) => {
+    c.fillStyle = "#111";
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = "#2fd36b";
+    c.fillRect(0, h * 0.62, w, h * 0.38);
+    c.fillStyle = "#e8e8e8";
+    c.font = "bold 30px Impact, sans-serif";
+    c.textAlign = "center";
+    for (const x of [w * 0.25, w * 0.75]) {
+      c.fillText("FUN CELL", x, h * 0.42);
+      c.fillStyle = "#111";
+      c.fillText("⚡ 9V", x, h * 0.92);
+      c.fillStyle = "#e8e8e8";
+    }
+    grime(c, w, h, 60, 0.25);
+  });
+}
+
+function ticketTex() {
+  return tex(256, 128, (c, w, h) => {
+    c.fillStyle = "#f6cf45";
+    c.fillRect(0, 0, w, h);
+    c.strokeStyle = "#8a5a00";
+    c.lineWidth = 6;
+    c.strokeRect(10, 10, w - 20, h - 20);
+    c.setLineDash([6, 6]);
+    c.beginPath();
+    c.moveTo(w * 0.72, 12);
+    c.lineTo(w * 0.72, h - 12);
+    c.stroke();
+    c.fillStyle = "#6b3d00";
+    c.font = "bold 34px Impact, sans-serif";
+    c.textAlign = "center";
+    c.fillText("ADMIT ONE", w * 0.38, h * 0.5);
+    c.font = "bold 18px Impact, sans-serif";
+    c.fillText("GOLDEN TICKET", w * 0.38, h * 0.78);
+    c.font = "bold 40px Impact, sans-serif";
+    c.fillText("★", w * 0.86, h * 0.64);
+  });
+}
+
+function doorTex() {
+  return tex(256, 512, (c, w, h) => {
+    c.fillStyle = "#6f6a58";
+    c.fillRect(0, 0, w, h);
+    // panels
+    c.strokeStyle = "rgba(0,0,0,0.35)";
+    c.lineWidth = 6;
+    c.strokeRect(30, 40, w - 60, h * 0.36);
+    c.strokeRect(30, h * 0.5, w - 60, h * 0.42);
+    // STAFF ONLY sign
+    c.fillStyle = "#c9b458";
+    c.fillRect(40, h * 0.2, w - 80, 70);
+    c.fillStyle = "#3a1010";
+    c.font = "bold 40px Impact, sans-serif";
+    c.textAlign = "center";
+    c.fillText("STAFF ONLY", w / 2, h * 0.2 + 50);
+    // scuffs, kick marks, a balloon sticker
+    grime(c, w, h, 400, 0.18);
+    c.fillStyle = "rgba(20,15,10,0.35)";
+    c.fillRect(0, h * 0.88, w, h * 0.12);
+    c.fillStyle = "#ff4fa3";
+    c.beginPath();
+    c.ellipse(w * 0.75, h * 0.62, 14, 18, 0, 0, Math.PI * 2);
+    c.fill();
+  });
+}
+
+function awningTex() {
+  return tex(256, 64, (c, w, h) => {
+    for (let i = 0; i < 8; i++) {
+      c.fillStyle = i % 2 ? "#e9e1c8" : "#c22a3c";
+      c.fillRect((i * w) / 8, 0, w / 8, h);
+    }
+    grime(c, w, h, 120, 0.2);
+  });
+}
+
+function signTex(text: string, bg: string, fg: string, w = 256, h = 64) {
+  return tex(w, h, (c) => {
+    c.fillStyle = bg;
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = fg;
+    c.font = `bold ${h * 0.7}px Impact, sans-serif`;
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.fillText(text, w / 2, h * 0.54);
+  });
+}
+
+function blobTex() {
+  return tex(64, 64, (c) => {
+    const g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, "rgba(0,0,0,0.75)");
+    g.addColorStop(0.6, "rgba(0,0,0,0.3)");
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    c.fillStyle = g;
+    c.fillRect(0, 0, 64, 64);
+  }, false);
+}
+
+function pillarTex() {
+  return tex(4, 128, (c) => {
+    const g = c.createLinearGradient(0, 0, 0, 128);
+    g.addColorStop(0, "rgba(255,215,80,0)");
+    g.addColorStop(1, "rgba(255,215,80,1)");
+    c.fillStyle = g;
+    c.fillRect(0, 0, 4, 128);
+  });
+}
+
+// ------------------------------------------------------------------ the world
+
+const MAX_COINS = 400;
+
+export class World3D {
+  readonly canvas: HTMLCanvasElement;
+  private r: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private cam = new THREE.PerspectiveCamera(50, 1, 0.05, 140);
+  private low: boolean;
+  private hemi: THREE.HemisphereLight;
+  private sun: THREE.DirectionalLight;
+  private spot: THREE.SpotLight;
+  private ground: THREE.Mesh;
+  private blobMat: THREE.MeshBasicMaterial;
+  private blobGeo = new THREE.PlaneGeometry(1, 1);
+  // pools keyed by id
+  private objs = new Map<string, { o: THREE.Object3D; used: boolean; kind: string }>();
+  private coins: THREE.InstancedMesh;
+  private coinShadows: THREE.InstancedMesh;
+  private poopers = new Map<string, { p: Pooper; seen: number; px: number; py: number }>();
+  private jumpP: Pooper | null = null;
+  private jumpRig = new THREE.Group();
+  private jumpLight: THREE.PointLight;
+  private jumpVeil: THREE.Mesh;
+  private geo: Record<string, THREE.BufferGeometry> = {};
+  private mat: Record<string, THREE.Material> = {};
+  private streamerMats: THREE.Material[] = [];
+  private flick = 1;
+  private size = { w: 0, h: 0, dpr: 0 };
+
+  static create(canvas: HTMLCanvasElement, low: boolean): World3D | null {
+    try {
+      return new World3D(canvas, low);
+    } catch {
+      return null; // no WebGL: the 2D drawings carry on
+    }
+  }
+
+  private constructor(canvas: HTMLCanvasElement, low: boolean) {
+    this.canvas = canvas;
+    this.low = low;
+    this.r = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: !low, powerPreference: "high-performance", premultipliedAlpha: true });
+    this.r.setClearColor(0x000000, 0);
+    this.r.toneMapping = THREE.ACESFilmicToneMapping;
+    this.r.toneMappingExposure = 1.0;
+    this.r.shadowMap.enabled = !low;
+    this.r.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.cam.matrixAutoUpdate = false;
+    this.scene.add(this.cam);
+
+    // reflections for the metal and latex (a soft studio room, generated, no download)
+    const pm = new THREE.PMREMGenerator(this.r);
+    this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+    pm.dispose();
+
+    // fluorescent park lighting (lights on) + the flashlight (dark)
+    this.hemi = new THREE.HemisphereLight("#fff3d1", "#4a3b22", 1.6);
+    this.scene.add(this.hemi);
+    this.sun = new THREE.DirectionalLight("#fff6e0", 1.4);
+    this.sun.position.set(2, 10, 3);
+    this.scene.add(this.sun);
+    this.spot = new THREE.SpotLight("#ffe9bd", 0, 30, (LIGHT_CONE * 1.35 * Math.PI) / 180, 0.55, 1.1);
+    this.spot.position.set(0.05, -0.08, 0);
+    this.spot.target.position.set(0, -0.02, -1);
+    this.spot.castShadow = !low;
+    this.spot.shadow.mapSize.set(512, 512);
+    this.spot.shadow.bias = -0.0005;
+    this.spot.shadow.camera.near = 0.3;
+    this.spot.shadow.camera.far = 30;
+    this.cam.add(this.spot, this.spot.target);
+
+    // invisible floor that only shows the shadows the flashlight casts
+    this.ground = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.ShadowMaterial({ opacity: 0.55 }));
+    this.ground.rotation.x = -Math.PI / 2;
+    this.ground.receiveShadow = true;
+    this.ground.visible = !low;
+    this.scene.add(this.ground);
+
+    this.blobMat = new THREE.MeshBasicMaterial({ map: blobTex(), transparent: true, depthWrite: false, opacity: 0.8 });
+
+    // shared geometry/materials
+    const G = this.geo, M = this.mat;
+    G.coin = new THREE.CylinderGeometry(0.1, 0.1, 0.016, low ? 18 : 32);
+    G.coin.rotateX(Math.PI / 2); // face toward ±z
+    const face = coinFace();
+    M.coinEdge = new THREE.MeshStandardMaterial({ color: "#d9a531", metalness: 1, roughness: 0.3 });
+    M.coinFace = new THREE.MeshStandardMaterial({ map: face, bumpMap: face, bumpScale: 2, metalness: 1, roughness: 0.28, color: "#ffffff" });
+    this.coins = new THREE.InstancedMesh(G.coin, [M.coinEdge, M.coinFace, M.coinFace], MAX_COINS);
+    this.coins.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.coins.count = 0;
+    this.coins.frustumCulled = false;
+    this.scene.add(this.coins);
+    this.coinShadows = new THREE.InstancedMesh(this.blobGeo, this.blobMat, MAX_COINS);
+    this.coinShadows.count = 0;
+    this.coinShadows.frustumCulled = false;
+    this.scene.add(this.coinShadows);
+
+    G.batt = new THREE.CylinderGeometry(0.045, 0.045, 0.17, low ? 14 : 24);
+    G.battCap = new THREE.CylinderGeometry(0.016, 0.016, 0.022, 10);
+    M.batt = new THREE.MeshStandardMaterial({ map: batteryLabel(), roughness: 0.45, metalness: 0.2 });
+    M.metal = new THREE.MeshStandardMaterial({ color: "#c8c8c8", metalness: 1, roughness: 0.25 });
+    M.led = new THREE.MeshBasicMaterial({ color: "#3dff7a" });
+    G.led = new THREE.SphereGeometry(0.008, 6, 6);
+
+    G.ticket = new THREE.BoxGeometry(0.42, 0.21, 0.006);
+    M.ticket = new THREE.MeshStandardMaterial({ map: ticketTex(), emissive: new THREE.Color("#ffcf40"), emissiveIntensity: 0.35, metalness: 0.3, roughness: 0.4 });
+    G.pillar = new THREE.CylinderGeometry(0.09, 0.09, 30, 10, 1, true);
+    G.pillar.translate(0, 15, 0);
+    M.pillar = new THREE.MeshBasicMaterial({ map: pillarTex(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, opacity: 0.22 });
+
+    M.frame = new THREE.MeshStandardMaterial({ color: "#3b352a", roughness: 0.7, metalness: 0.3 });
+    M.door = new THREE.MeshStandardMaterial({ map: doorTex(), roughness: 0.8 });
+    M.warm = new THREE.MeshBasicMaterial({ color: "#ffc36b" });
+    M.lock = new THREE.MeshStandardMaterial({ color: "#c2a14a", metalness: 1, roughness: 0.35 });
+    M.wood = new THREE.MeshStandardMaterial({ color: "#5a3a22", roughness: 0.85 });
+    M.counter = new THREE.MeshStandardMaterial({ map: awningTex(), roughness: 0.8 });
+    M.awning = new THREE.MeshStandardMaterial({ map: awningTex(), roughness: 0.7, side: THREE.DoubleSide });
+    M.prizes = new THREE.MeshStandardMaterial({ map: signTex("PRIZES", "#1c1810", "#ffd23f"), emissive: new THREE.Color("#ffd23f"), emissiveIntensity: 0.25, emissiveMap: signTex("PRIZES", "#000", "#fff") });
+    M.exitSign = new THREE.MeshBasicMaterial({ map: signTex("EXIT", "#0a2a14", "#7dffa8") });
+    M.exitLight = new THREE.MeshBasicMaterial({ color: "#f4fff6" });
+    M.coneP = new THREE.MeshStandardMaterial({ map: awningTex(), roughness: 0.6 });
+    this.streamerMats = ["#ff4fa3", "#3fd0ff", "#ffd23f"].map((color) => new THREE.MeshStandardMaterial({ color, roughness: 0.6, side: THREE.DoubleSide }));
+
+    // jumpscare rig: a Pooper bolted to the camera, a harsh light under its face, black behind it
+    this.jumpLight = new THREE.PointLight("#ffd9c4", 0, 3, 1.4);
+    this.jumpLight.position.set(0, -0.35, -0.2);
+    this.jumpVeil = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), new THREE.MeshBasicMaterial({ color: "#000", transparent: true, opacity: 0, depthWrite: false }));
+    this.jumpVeil.position.z = -6;
+    this.jumpRig.add(this.jumpLight, this.jumpVeil);
+    this.jumpRig.visible = false;
+    this.cam.add(this.jumpRig);
+
+    pooperKit(low);
+  }
+
+  /** Match the camera picture: same pose and lens as the 2D projection. */
+  private syncCamera(b: CamBasis) {
+    const { w, h } = b;
+    const dpr = this.low ? 1 : Math.min(1.5, devicePixelRatio || 1);
+    if (w !== this.size.w || h !== this.size.h || dpr !== this.size.dpr) {
+      this.size = { w, h, dpr };
+      this.r.setPixelRatio(dpr);
+      this.r.setSize(w, h, false);
+    }
+    this.cam.aspect = w / h;
+    this.cam.fov = (2 * Math.atan(h / 2 / b.f) * 180) / Math.PI;
+    this.cam.updateProjectionMatrix();
+    const m = b.m;
+    // basis rows are camera axes in game coords (x east, y north, z up) -> three (x, up, −north)
+    this.cam.matrix.set(
+      m[0], m[3], m[6], 0,
+      m[2], m[5], m[8], b.eye,
+      -m[1], -m[4], -m[7], 0,
+      0, 0, 0, 1,
+    );
+    this.cam.matrixWorldNeedsUpdate = true;
+  }
+
+  private slot<T extends THREE.Object3D>(id: string, kind: string, make: () => T): T {
+    let e = this.objs.get(id);
+    if (e && e.kind !== kind) {
+      e.o.removeFromParent();
+      e = undefined;
+    }
+    if (!e) {
+      e = { o: make(), used: true, kind };
+      this.scene.add(e.o);
+      this.objs.set(id, e);
+    }
+    e.used = true;
+    e.o.visible = true;
+    return e.o as T;
+  }
+
+  private blob(size: number, opacity = 1) {
+    const b = new THREE.Mesh(this.blobGeo, this.blobMat);
+    b.rotation.x = -Math.PI / 2;
+    b.position.y = 0.005;
+    b.scale.setScalar(size);
+    b.renderOrder = -1;
+    (b.userData as { op?: number }).op = opacity;
+    return b;
+  }
+
+  private makeBattery() {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(this.geo.batt, this.mat.batt);
+    body.position.y = 0.085;
+    const cap = new THREE.Mesh(this.geo.battCap, this.mat.metal);
+    cap.position.y = 0.18;
+    const led = new THREE.Mesh(this.geo.led, this.mat.led);
+    led.position.set(0, 0.14, 0.045);
+    led.name = "led";
+    const spin = new THREE.Group();
+    spin.name = "spin";
+    spin.add(body, cap, led);
+    spin.position.y = 0.4;
+    spin.scale.setScalar(1.8); // game-sized: easy to spot across a room
+    g.add(spin, this.blob(0.45));
+    return g;
+  }
+
+  private makeTicket() {
+    const g = new THREE.Group();
+    const card = new THREE.Mesh(this.geo.ticket, this.mat.ticket);
+    card.position.y = 1.0;
+    card.name = "spin";
+    const pillar = new THREE.Mesh(this.geo.pillar, this.mat.pillar);
+    g.add(card, pillar);
+    return g;
+  }
+
+  private makeDoor() {
+    const g = new THREE.Group();
+    const F = this.mat.frame;
+    const post = new THREE.BoxGeometry(0.1, 2.2, 0.14);
+    for (const x of [-0.55, 0.55]) {
+      const p = new THREE.Mesh(post, F);
+      p.position.set(x, 1.1, 0);
+      g.add(p);
+    }
+    const top = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.12, 0.14), F);
+    top.position.y = 2.2;
+    g.add(top);
+    // the room beyond: warm light when it's open
+    const inside = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 2.14), this.mat.warm);
+    inside.position.set(0, 1.07, -0.05);
+    inside.name = "inside";
+    g.add(inside);
+    // the door, hinged on the left
+    const hinge = new THREE.Group();
+    hinge.position.set(-0.5, 0, 0.02);
+    hinge.name = "hinge";
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(1.0, 2.14, 0.05), this.mat.door);
+    panel.position.set(0.5, 1.07, 0);
+    hinge.add(panel);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), this.mat.lock);
+    knob.position.set(0.88, 1.0, 0.05);
+    hinge.add(knob);
+    // padlock + hasp
+    const lock = new THREE.Group();
+    lock.name = "lock";
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.08, 0.035), this.mat.lock);
+    const shackle = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.007, 6, 12, Math.PI), this.mat.metal);
+    shackle.position.y = 0.04;
+    lock.add(body, shackle);
+    lock.position.set(0.88, 1.15, 0.07);
+    hinge.add(lock);
+    g.add(hinge, this.blob(1.6, 0.7));
+    return g;
+  }
+
+  private makeBooth() {
+    const g = new THREE.Group();
+    const counter = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.0, 0.6), this.mat.counter);
+    counter.position.y = 0.5;
+    g.add(counter);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.05, 0.7), this.mat.wood);
+    top.position.y = 1.02;
+    g.add(top);
+    const postG = new THREE.CylinderGeometry(0.03, 0.03, 2.3, 8);
+    for (const x of [-0.78, 0.78])
+      for (const z of [-0.28, 0.28]) {
+        const p = new THREE.Mesh(postG, this.mat.wood);
+        p.position.set(x, 1.15, z);
+        g.add(p);
+      }
+    // sloped striped awning with a scalloped edge
+    const aw = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 0.95), this.mat.awning);
+    aw.position.set(0, 2.25, 0.12);
+    aw.rotation.x = -1.05;
+    g.add(aw);
+    const scG = new THREE.CircleGeometry(0.1, 10, Math.PI, Math.PI);
+    for (let i = 0; i < 9; i++) {
+      const sc = new THREE.Mesh(scG, this.mat.awning);
+      sc.position.set(-0.8 + i * 0.2, 2.01, 0.53);
+      g.add(sc);
+    }
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 0.25), this.mat.prizes);
+    sign.position.set(0, 2.5, 0.02);
+    g.add(sign);
+    // a few sad prize balloons tied to the counter
+    const cols = ["#ff4fa3", "#3fd0ff", "#ffd23f"];
+    cols.forEach((c, i) => {
+      const b = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 10), new THREE.MeshStandardMaterial({ color: c, roughness: 0.3 }));
+      b.scale.y = 1.2;
+      b.position.set(-0.6 + i * 0.12, 1.9 + i * 0.12, 0.3);
+      b.name = "bal";
+      g.add(b);
+    });
+    g.add(this.blob(2.2, 0.6));
+    return g;
+  }
+
+  private makeExit() {
+    const g = new THREE.Group();
+    const F = this.mat.frame;
+    const post = new THREE.BoxGeometry(0.12, 2.4, 0.16);
+    for (const x of [-0.65, 0.65]) {
+      const p = new THREE.Mesh(post, F);
+      p.position.set(x, 1.2, 0);
+      g.add(p);
+    }
+    const top = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.14, 0.16), F);
+    top.position.y = 2.4;
+    g.add(top);
+    const light = new THREE.Mesh(new THREE.PlaneGeometry(1.18, 2.34), this.mat.exitLight);
+    light.position.set(0, 1.17, -0.02);
+    g.add(light);
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.24, 0.08), [F, F, F, F, this.mat.exitSign, F]);
+    sign.position.set(0, 2.68, 0);
+    g.add(sign);
+    g.add(this.blob(2.4, 0.5));
+    return g;
+  }
+
+  private makePopper() {
+    const g = new THREE.Group();
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.2, 14, 1, true), this.mat.coneP);
+    cone.rotation.z = Math.PI / 2 + 0.25;
+    cone.position.set(0, 0.05, 0);
+    g.add(cone);
+    // streamers spilled across the floor
+    const S = this.streamerMats;
+    for (let i = 0; i < 6; i++) {
+      const pts: THREE.Vector3[] = [];
+      const a = (i - 2.5) * 0.25;
+      for (let k = 0; k < 8; k++) pts.push(new THREE.Vector3(-0.1 - k * 0.06 * Math.cos(a), 0.01 + Math.sin(k * 1.3 + i) * 0.015 + (k === 0 ? 0.04 : 0), k * 0.06 * Math.sin(a) + Math.sin(k + i) * 0.03));
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, 0.006, 4), S[i % 3]);
+      g.add(tube);
+    }
+    g.add(this.blob(0.5, 0.6));
+    return g;
+  }
+
+  /** Yaw so the object's +z faces the point (dx, dz) in three coords. */
+  private faceToward(o: THREE.Object3D, fromX: number, fromZ: number, toX: number, toZ: number) {
+    o.rotation.y = Math.atan2(toX - fromX, toZ - fromZ);
+  }
+
+  render(F: Frame3D) {
+    const { basis: b, s, t, dt } = F;
+    const me = b.me;
+    this.syncCamera(b);
+    for (const e of this.objs.values()) e.used = false;
+    const W = (x: number, y: number) => [x - me.x, -(y - me.y)] as const; // game -> three (x, z)
+    const reach = 24 * Math.max(scaleOf(s.settings.radius), 0.5);
+
+    // ---- lighting for the moment
+    const flicker = s.phase === "flicker";
+    if (flicker && Math.random() < 0.12) this.flick = Math.random() < 0.4 ? 0.05 : 0.6 + Math.random() * 0.5;
+    if (!flicker) this.flick = 1;
+    const dayK = F.dark ? 0 : flicker ? this.flick : s.phase === "won" || s.phase === "lost" ? 0.8 : 1;
+    this.hemi.intensity = 0.025 + 0.875 * dayK;
+    this.hemi.color.set(F.dark ? "#4a5a80" : "#fff3d1");
+    this.sun.intensity = 1.0 * dayK;
+    this.scene.environmentIntensity = 0.015 + 0.6 * dayK;
+    const flash = F.dark && F.flashOn ? F.beam : 0;
+    this.spot.intensity = flash * 9;
+    this.spot.distance = reach * 1.25;
+    this.spot.castShadow = !this.low && flash > 0;
+    this.blobMat.opacity = 0.25 + 0.6 * Math.max(dayK, flash * 0.8);
+    const ledOn = Math.sin(t * 5) > 0 ? 1 : 0.25;
+    (this.mat.led as THREE.MeshBasicMaterial).color.setRGB(0.24 * ledOn, ledOn, 0.48 * ledOn);
+    const kit = pooperKit(this.low);
+    kit.mats.head.emissiveIntensity = F.dark ? 0.9 : 0;
+
+    // ---- coins (instanced)
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), scl = new THREE.Vector3();
+    const up = new THREE.Vector3(0, 1, 0);
+    let nc = 0;
+    for (const it of s.items) {
+      const [x, z] = W(it.x, it.y);
+      const d = Math.hypot(x, z);
+      if (it.kind === "coin" || it.kind === "bigcoin") {
+        if (d > 22 || nc >= MAX_COINS) continue;
+        const big = it.kind === "bigcoin";
+        const ph = (it.id.charCodeAt(it.id.length - 1) || 0) * 0.7;
+        const k = big ? 2.1 : 1.3;
+        pos.set(x, (it.z ?? 0) + 0.32 * k + Math.sin(t * 2 + ph) * 0.03, z);
+        q.setFromAxisAngle(up, t * 2.2 + ph);
+        scl.setScalar(k);
+        this.coins.setMatrixAt(nc, m4.compose(pos, q, scl));
+        pos.y = (it.z ?? 0) + 0.004;
+        q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+        scl.setScalar(0.26 * k);
+        this.coinShadows.setMatrixAt(nc, m4.compose(pos, q, scl));
+        nc++;
+        continue;
+      }
+      if (it.kind === "battery") {
+        if (d > 32) continue;
+        const g = this.slot(it.id, "battery", () => this.makeBattery());
+        g.position.set(x, it.z ?? 0, z);
+        const spin = g.getObjectByName("spin")!;
+        spin.rotation.y = t * 1.5;
+        spin.rotation.z = 0.25;
+        spin.position.y = 0.4 + Math.sin(t * 2.4) * 0.04;
+      } else if (it.kind === "ticket") {
+        if (d > 80) continue;
+        const g = this.slot(it.id, "ticket", () => this.makeTicket());
+        g.position.set(x, it.z ?? 0, z);
+        const card = g.getObjectByName("spin")!;
+        card.rotation.y = t * 1.2;
+        card.position.y = 1.0 + Math.sin(t * 1.7) * 0.06;
+      }
+    }
+    this.coins.count = nc;
+    this.coinShadows.count = nc;
+    this.coins.instanceMatrix.needsUpdate = true;
+    this.coinShadows.instanceMatrix.needsUpdate = true;
+
+    // ---- rooms, booths, exit: face back toward the start spot, where everyone came from
+    for (const r of s.rooms) {
+      const [x, z] = W(r.x, r.y);
+      if (Math.hypot(x, z) > 90) continue;
+      const g = this.slot(r.id, "door", () => this.makeDoor());
+      g.position.set(x, r.z ?? 0, z);
+      const [ox, oz] = W(0, 0);
+      this.faceToward(g, x, z, ox, oz);
+      const hinge = g.getObjectByName("hinge")!;
+      const open = r.unlocked ? -1.9 : 0;
+      hinge.rotation.y += (open - hinge.rotation.y) * Math.min(1, dt * 2);
+      g.getObjectByName("lock")!.visible = !r.unlocked;
+      g.getObjectByName("inside")!.visible = r.unlocked;
+    }
+    for (const bo of s.booths) {
+      const [x, z] = W(bo.x, bo.y);
+      if (Math.hypot(x, z) > 90) continue;
+      const g = this.slot(bo.id, "booth", () => this.makeBooth());
+      g.position.set(x, bo.z ?? 0, z);
+      const [ox, oz] = W(0, 0);
+      this.faceToward(g, x, z, ox, oz);
+      g.children.forEach((c, i) => {
+        if (c.name === "bal") c.position.x += Math.sin(t * 0.8 + i) * 0.0008;
+      });
+    }
+    if (s.exit) {
+      const [x, z] = W(s.exit.x, s.exit.y);
+      const g = this.slot("exit", "exit", () => this.makeExit());
+      g.position.set(x, s.exit.z ?? 0, z);
+      this.faceToward(g, x, z, 0, 0);
+    }
+    s.decoys.forEach((dc, i) => {
+      const [x, z] = W(dc.x, dc.y);
+      const g = this.slot(`decoy${i}`, "popper", () => this.makePopper());
+      g.position.set(x, 0, z);
+      g.rotation.y = i * 1.7;
+    });
+
+    // ---- Party Poopers: only in the dark
+    const seen = new Set<string>();
+    let nearest: Pooper | null = null;
+    let nearD = 1e9;
+    if (s.phase === "dark") {
+      for (const mo of s.monsters) {
+        if (mo.state === "popped" || mo.state === "away") continue;
+        const at = F.shown(mo.id) ?? mo;
+        const [x, z] = W(at.x, at.y);
+        const d = Math.hypot(x, z);
+        if (d > 40) continue;
+        seen.add(mo.id);
+        let e = this.poopers.get(mo.id);
+        if (!e) {
+          const p = new Pooper(mo.tint, mo.id.charCodeAt(1) || 1, this.low);
+          this.scene.add(p.root);
+          e = { p, seen: t, px: x, py: z };
+          this.poopers.set(mo.id, e);
+        }
+        if (d < nearD) {
+          nearD = d;
+          nearest = e.p;
+        }
+        const moved = Math.hypot(x - e.px, z - e.py);
+        e.px = x;
+        e.py = z;
+        const root = e.p.root;
+        root.visible = true;
+        root.position.set(x, at.z ?? 0, z);
+        const toCam = Math.atan2(-x, -z);
+        const hunting = mo.state === "hunt";
+        const faceMe = hunting || mo.state === "lit" || mo.grab > 0;
+        const walkYaw = Math.PI - (mo.facing * Math.PI) / 180;
+        const want = faceMe ? toCam : walkYaw;
+        let dy = want - root.rotation.y;
+        dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+        root.rotation.y += dy * Math.min(1, dt * (faceMe ? 6 : 2.5));
+        let look = toCam - root.rotation.y;
+        look = Math.atan2(Math.sin(look), Math.cos(look));
+        e.p.pose({
+          t, dt,
+          moving: mo.state !== "lit" && moved > 0.002,
+          hunting,
+          lit: Math.min(1, mo.lit / POP_TIME),
+          grab: Math.min(1, mo.grab / GRAB_TIME),
+          look,
+          notice: hunting || d < 9 ? 1 : d < 16 ? 0.5 : 0,
+        });
+      }
+    }
+    // only the nearest one casts a real shadow from the flashlight (one extra pass, not one per monster)
+    for (const e of this.poopers.values()) e.p.setShadows(!this.low && e.p === nearest);
+    for (const [id, e] of this.poopers) {
+      if (!seen.has(id)) {
+        e.p.root.visible = false;
+        if (s.phase !== "dark") {
+          e.p.dispose();
+          this.poopers.delete(id);
+        }
+      }
+    }
+
+    // ---- the jumpscare: it's right in front of the lens
+    const jump = F.jump;
+    const je = jump ? t - jump.at : 99;
+    if (jump && je < 1.6) {
+      if (!this.jumpP) {
+        this.jumpP = new Pooper(jump.tint, 3, this.low);
+        this.jumpRig.add(this.jumpP.root);
+      }
+      const grow = Math.min(1, je / 0.3);
+      const fade = je < 0.9 ? 1 : Math.max(0, 1 - (je - 0.9) / 0.7);
+      // it leans in (~0.4 m) while it grabs, so stand it back that far: the face ends up ~0.5 m from the lens
+      const distM = 0.95 + 2.4 * Math.pow(1 - grow, 3);
+      const shake = (1 - grow * 0.4) * 0.03;
+      this.jumpP.root.position.set((Math.random() - 0.5) * shake, -2.1 + (Math.random() - 0.5) * shake, -distM);
+      this.jumpP.root.rotation.set(0, 0, 0);
+      this.jumpP.root.scale.setScalar(1);
+      this.jumpP.pose({ t, dt, moving: false, hunting: true, lit: 0, grab: 0.9, look: 0, notice: 1, noBlow: true });
+      this.jumpRig.visible = fade > 0.02;
+      this.jumpLight.intensity = (2.2 + Math.random() * 1.6) * fade;
+      (this.jumpVeil.material as THREE.MeshBasicMaterial).opacity = 0.85 * fade;
+      this.jumpP.root.visible = fade > 0.15;
+      kit.mats.head.emissiveIntensity = Math.max(kit.mats.head.emissiveIntensity, 0.4);
+    } else {
+      this.jumpRig.visible = false;
+      if (this.jumpP && je > 2) {
+        this.jumpP.dispose();
+        this.jumpP = null;
+      }
+    }
+
+    // ---- recycle what isn't in range any more
+    for (const [id, e] of this.objs) {
+      if (!e.used) {
+        e.o.visible = false;
+        if (!s.items.some((i) => i.id === id) && !s.rooms.some((r) => r.id === id) && !s.booths.some((x) => x.id === id) && id !== "exit" && !id.startsWith("decoy")) {
+          e.o.removeFromParent();
+          this.objs.delete(id);
+        }
+      }
+    }
+
+    this.r.render(this.scene, this.cam);
+  }
+
+  /** Draw calls / triangles last frame (debug). */
+  stats() {
+    const i = this.r.info.render;
+    return { calls: i.calls, tris: i.triangles, geos: this.r.info.memory.geometries, tex: this.r.info.memory.textures, progs: this.r.info.programs?.length ?? 0 };
+  }
+
+  clear() {
+    this.r.clear();
+  }
+
+  dispose() {
+    this.r.dispose();
+    this.r.forceContextLoss?.();
+  }
+}
