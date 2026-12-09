@@ -3,6 +3,12 @@
 A walk-around horror survival game for 1–4 phones. Your phone's camera is a camcorder. You walk around a real park
 while the game places coins, batteries, hiding rooms and Party Guests around you using GPS and the compass.
 
+| Lights on | Blackout | Caught |
+| --- | --- | --- |
+| ![coins](docs/coins.png) | ![blackout](docs/playground.png) | ![caught](docs/caught.png) |
+
+_(Screenshots are from a test browser with a fake green camera. On a phone, the background is your real camera.)_
+
 ## Play it
 
 The camera, GPS and compass only work over **HTTPS**, so deploy it before playing:
