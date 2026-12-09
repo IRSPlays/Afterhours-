@@ -52,6 +52,7 @@ export default function App() {
     sound.setHum(0);
     sound.setStatic(0);
     sensors.setTorch(false);
+    sensors.stopCamera(); // don't leave the camera running on the title screen
     setScreen("title");
   };
 

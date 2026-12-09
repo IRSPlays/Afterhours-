@@ -4,10 +4,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Sound } from "@/lib/audio";
 import { BATTERY_MAX, ESCAPE_TIME, REVIVE_COST, ROOM_MAX, scaleOf } from "@/lib/config";
 import { angleDiff, bearing, clamp, dist, toLocal } from "@/lib/geo";
+import { PathFilter } from "@/lib/pdr";
 import { burstConfetti, orientationProjector, drawBackdrop, drawWorld, floatText, project, type Fonts, type Particle, type View } from "@/lib/render";
 import type { Sensors } from "@/lib/sensors";
 import type { Session } from "@/lib/session";
-import { availableAction, MIN_CRUMBS } from "@/lib/sim";
+import { availableAction, MAX_CRUMBS, MIN_CRUMBS } from "@/lib/sim";
 import type { GameEvent, GameState, Phase } from "@/lib/types";
 import { enableSensors } from "./Lobby";
 import { XRTracker, xrSupported } from "@/lib/xr";
@@ -79,6 +80,8 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
   // AR / step modes share one calibration: centre spot + common landmark.
   const needsCal = session.move === "ar" || session.move === "steps";
   const [calibrated, setCalibrated] = useState(!needsCal);
+  const calibratedRef = useRef(!needsCal);
+  calibratedRef.current = calibrated;
   // checking/off/nosupport = waiting for the player to choose; "steps" = they chose step tracking
   const [xrState, setXrState] = useState<"checking" | "off" | "nosupport" | "starting" | "on" | "steps">(session.move === "ar" ? "checking" : "steps");
   const [xrError, setXrError] = useState<string | null>(null);
@@ -94,7 +97,9 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
   const [bump, setBump] = useState(0);
 
   const flash = useRef(false);
-  const local = useRef({ x: 0, y: 0, z: 0, simHeading: 0, joy: { x: 0, y: 0 }, gpsSeen: -1, distSeen: -1, tx: 0, ty: 0, keys: new Set<string>() });
+  const local = useRef({ x: 0, y: 0, z: 0, simHeading: 0, joy: { x: 0, y: 0 }, gpsSeen: -1, distSeen: -1, tx: 0, ty: 0, keys: new Set<string>(), pfOn: false, drift: 0 });
+  const pf = useRef(new PathFilter());
+  const calSrc = useRef<"gyro" | "compass" | "sim" | null>(null);
   const particles = useRef<Particle[]>([]);
   const jump = useRef<{ at: number; tint: string } | null>(null);
   const timing = useRef({ note: 0, beat: 0, ping: 0, buzz: 0 });
@@ -286,8 +291,8 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
     if (st) {
       const p = st.players[session.myId];
       if (p && (p.x || p.y)) {
-        local.current.x = p.x;
-        local.current.y = p.y;
+        local.current.x = local.current.tx = p.x;
+        local.current.y = local.current.ty = p.y;
       }
     }
 
@@ -340,10 +345,20 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
         }
       } else if (stepLike) {
         // Gyro heading (steady near metal) rotated so 0° = the shared landmark.
-        const base = sensors.gyro ? sensors.gyroHeading : sensors.compass ? sensors.heading : L.simHeading;
-        heading = (base - yaw.current + 720) % 360;
+        // Same sensor that was used to calibrate, or the zero direction would be meaningless.
+        const src = calSrc.current ?? (sensors.gyro ? "gyro" : sensors.compass ? "compass" : "sim");
+        if (calSrc.current && calSrc.current !== "gyro" && sensors.gyro && calibratedRef.current && !session.simulated) {
+          // the gyro woke up after calibrating: its zero is different, so aim at the landmark again
+          calSrc.current = null;
+          calibratedRef.current = false;
+          setCalibrated(false);
+          toastRef.current("GYRO READY · AIM AT THE LANDMARK AGAIN");
+        }
+        const base = src === "gyro" ? sensors.gyroHeading : src === "compass" ? sensors.heading : L.simHeading;
+        // + the gyro drift the path filter has worked out from where you could actually have walked
+        heading = (base - yaw.current + L.drift + 720) % 360;
         pitch = sensors.pitch;
-        if (sensors.gyro) projYaw = yaw.current;
+        if (src === "gyro" && sensors.gyro) projYaw = yaw.current - L.drift;
       } else if (!session.simulated && sensors.gyro) {
         // GPS mode: gyro for smooth, lag-free turning, corrected by the compass for true north
         const off = sensors.compass ? sensors.compassOffset : 0;
@@ -359,19 +374,36 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       const useStick = session.simulated || (stepLike && !sensors.motion);
       if (stepLike && sensors.motion) {
         // pedometer dead-reckoning: each real step moves you one (cadence-based) stride the way you face
-        if (L.distSeen < 0) L.distSeen = sensors.distance;
+        // Until you've calibrated on the start spot, steps go in an unknown direction: ignore them
+        // (otherwise they'd add map spots in the wrong place).
+        if (L.distSeen < 0 || !calibratedRef.current) L.distSeen = sensors.distance;
         const n = sensors.distance - L.distSeen;
         if (n > 0) {
           L.distSeen = sensors.distance;
-          const h = (heading * Math.PI) / 180;
-          L.tx += Math.sin(h) * n;
-          L.ty += Math.cos(h) * n;
-          const r = Math.hypot(L.tx, L.ty), lim = s.phase === "mapping" ? 999 : s.settings.radius;
-          if (r > lim) {
-            L.tx *= lim / r;
-            L.ty *= lim / r;
+          const mapReady = s.phase !== "mapping" && s.crumbs.length >= MIN_CRUMBS;
+          if (mapReady) {
+            // Map-matched: keep you on the paths people walked, and learn the gyro's drift.
+            const F = pf.current;
+            if (!L.pfOn) {
+              F.reset(L.tx, L.ty, true);
+              L.pfOn = true;
+            }
+            F.step(n, (heading - L.drift + 360) % 360, s.crumbs);
+            L.tx = F.x;
+            L.ty = F.y;
+          } else {
+            L.pfOn = false;
+            const h = (heading * Math.PI) / 180;
+            L.tx += Math.sin(h) * n;
+            L.ty += Math.cos(h) * n;
+            const r = Math.hypot(L.tx, L.ty), lim = s.phase === "mapping" ? 999 : s.settings.radius;
+            if (r > lim) {
+              L.tx *= lim / r;
+              L.ty *= lim / r;
+            }
           }
         }
+        if (L.pfOn && pf.current.confidence > 0.4) L.drift += (pf.current.bias - L.drift) * Math.min(1, dt * 0.4);
         L.x += (L.tx - L.x) * Math.min(1, dt * 5);
         L.y += (L.ty - L.y) * Math.min(1, dt * 5);
       }
@@ -411,6 +443,8 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
 
       const battery = me?.battery ?? 0;
       if (battery <= 0 || me?.down) flash.current = false;
+      if (!Number.isFinite(L.x) || !Number.isFinite(L.y)) Object.assign(L, { x: 0, y: 0, tx: 0, ty: 0 });
+      if (!Number.isFinite(L.tx) || !Number.isFinite(L.ty)) Object.assign(L, { tx: L.x, ty: L.y });
       session.pos = { x: L.x, y: L.y, z: xrOn ? L.z : 0 };
       session.heading = heading;
       session.flash = flash.current;
@@ -476,7 +510,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
             ? (gx: number, gy: number, hm: number) => X!.project(gx, gy, hm, w, h)
             : () => null // tracking lost: hide the world rather than let it drift
           : eu
-            ? orientationProjector(eu, projYaw!, { x: L.x, y: L.y }, w, h, hf)
+            ? orientationProjector(eu, projYaw!, { x: L.x, y: L.y }, w, h, hf, sensors.height * 0.82)
             : undefined;
         drawWorld({
           ctx, w, h, t: now, heading, pitch, me: { x: L.x, y: L.y }, myId: session.myId, s, dark, flashOn,
@@ -687,8 +721,10 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
     } else {
       if (!sensors.motion || (!sensors.gyro && !sensors.compass)) await enableSensors(sensors, sound, video.current);
       setHasCam(!!sensors.stream);
+      calSrc.current = sensors.gyro ? "gyro" : sensors.compass ? "compass" : "sim";
       yaw.current = sensors.gyro ? sensors.gyroHeading : sensors.compass ? sensors.heading : L.simHeading;
-      Object.assign(L, { x: 0, y: 0, tx: 0, ty: 0, distSeen: sensors.distance });
+      Object.assign(L, { x: 0, y: 0, tx: 0, ty: 0, distSeen: sensors.distance, pfOn: false, drift: 0 });
+      pf.current.reset(0, 0);
     }
     setCalibrated(true);
     setNeedTap(false);
@@ -778,6 +814,17 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
             ))}
           </div>
 
+          {session.move === "steps" && calibrated && !session.simulated && (
+            <button
+              className="anchor-btn"
+              onClick={() => {
+                sound.click();
+                setCalibrated(false);
+              }}
+            >
+              ⌖ AT START <small>RE-AIM</small>
+            </button>
+          )}
           <button className="menu-btn" onClick={() => setPaused(true)}>
             ☰ MENU
           </button>
@@ -800,7 +847,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
                 appear on the paths you walk. Everyone can help. Lights stay on, and nothing hunts you yet.
               </p>
               <div className="map-count">
-                <b>{hud.crumbs}</b> SPOTS MAPPED {hud.crumbs < MIN_CRUMBS ? `· NEED ${MIN_CRUMBS}` : hud.crumbs < 40 ? "· MORE IS BETTER" : "· GREAT"}
+                <b>{hud.crumbs}</b> SPOTS MAPPED {hud.crumbs < MIN_CRUMBS ? `· NEED ${MIN_CRUMBS}` : hud.crumbs >= MAX_CRUMBS ? "· MAP FULL" : hud.crumbs < 40 ? "· MORE IS BETTER" : "· GREAT"}
               </div>
               {session.isAuthority ? (
                 <button className="btn primary" disabled={hud.crumbs < MIN_CRUMBS} onClick={() => session.act("finishmap")}>
@@ -981,12 +1028,13 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
                 <div className="field">
                   <label>STEP SENSITIVITY</label>
                   <div className="seg">
-                    {([[1.5, "STRICT"], [1, "NORMAL"], [0.65, "SENSITIVE"]] as const).map(([v, l]) => (
+                    {([[1.4, "STRICT"], [1, "NORMAL"], [0.7, "SENSITIVE"]] as const).map(([v, l]) => (
                       <button
                         key={l}
                         className={sensors.stepSensitivity === v ? "on" : ""}
                         onClick={() => {
                           sensors.stepSensitivity = v;
+                          localStorage.setItem("ah-sens", String(v));
                           sound.click();
                           setPaused(false);
                           setTimeout(() => setPaused(true));
@@ -1063,8 +1111,9 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
             <div className="kicker">CALIBRATION · EVERY PHONE</div>
             <h2>STAND ON THE CENTRE SPOT</h2>
             <p>
-              Everyone uses the <b>same spot</b> and the <b>same landmark</b> (a tree, the slide, a gate). Stand on the spot, aim the
-              crosshair at the landmark, hold still, then tap CALIBRATE. Take turns.
+              Everyone uses the <b>same spot</b> and the <b>same landmark</b> (a pillar, the slide, a door). Stand on the spot (side by
+              side is fine), aim the crosshair at the landmark, hold still, then tap CALIBRATE. Whenever you pass this spot again,
+              tap <b>⌖ AT START</b> to wipe out any drift.
             </p>
             {xrError && <p className="err">{xrError}</p>}
             {(xrState === "checking" || xrState === "off" || xrState === "nosupport") && (

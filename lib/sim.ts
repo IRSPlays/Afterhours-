@@ -46,7 +46,7 @@ function spot(s: GameState, avoid: Vec[], rFrac = 1, minR = 0.75) {
   return s.crumbs.length ? crumbSpot(s.crumbs, avoid) : edgeSpot(s.settings.radius * rFrac, avoid, minR);
 }
 
-const MAX_CRUMBS = 260;
+export const MAX_CRUMBS = 320;
 
 /** While mapping, drop a crumb wherever anyone walks somewhere new. */
 function recordCrumbs(s: GameState) {
@@ -69,7 +69,9 @@ function finishMapping(s: GameState) {
   s.items = w.items;
   s.rooms = w.rooms;
   s.booths = w.booths;
-  s.settings.radius = Math.round(w.radius);
+  // the park must also contain everyone standing in it right now (else they'd be pulled inward)
+  const far = Math.max(0, ...Object.values(s.players).map((p) => Math.hypot(p.x, p.y) + 2));
+  s.settings.radius = Math.round(Math.max(w.radius, Math.min(90, far)));
   const pace = PACES[s.settings.pace];
   s.phase = "lights";
   s.phaseStart = s.t;
@@ -77,7 +79,7 @@ function finishMapping(s: GameState) {
   emit(s, "mapdone", { n: s.crumbs.length });
 }
 
-const alivePlayers = (s: GameState) => Object.values(s.players).filter((p) => !p.down);
+const alivePlayers = (s: GameState) => Object.values(s.players).filter((p) => !p.down && p.connected);
 
 function isSafe(s: GameState, p: Player) {
   return p.room !== null && !p.roomKicked;
@@ -286,7 +288,7 @@ function stepMonster(s: GameState, m: Monster, dt: number) {
     let best: Player | null = null;
     let bestD = Infinity;
     for (const p of players) {
-      if (p.down || isSafe(s, p) || s.t < p.invulnUntil) continue;
+      if (p.down || !p.connected || isSafe(s, p) || s.t < p.invulnUntil) continue;
       const d = dist(p, m);
       const sense = (16 + (p.flash ? 10 : 0) + s.blackouts * 2) * k;
       const keep = m.target === p.id ? sense * 1.5 : sense;
@@ -303,9 +305,11 @@ function stepMonster(s: GameState, m: Monster, dt: number) {
     } else {
       m.state = "roam";
       m.target = null;
-      if (dist(m, { x: m.wx, y: m.wy }) < 2 * k) {
+      if (dist(m, { x: m.wx, y: m.wy }) < 2 * k || m.pushed) {
         if (s.crumbs.length) {
-          const c = randomCrumb(s.crumbs);
+          // never aim for a spot inside an unlocked room's keep-out zone: it could never be reached
+          let c = randomCrumb(s.crumbs);
+          for (let tries = 0; tries < 12 && s.rooms.some((r) => r.unlocked && dist(r, c) < (ROOM_R + 3.5) * k); tries++) c = randomCrumb(s.crumbs);
           m.wx = c.x;
           m.wy = c.y;
         } else {
@@ -327,6 +331,7 @@ function stepMonster(s: GameState, m: Monster, dt: number) {
     if (s.crumbs.length) m.z = nearestZ(s.crumbs, m);
   }
   // Unlocked rooms are sanctuary: guests can't step inside.
+  m.pushed = false;
   for (const r of s.rooms) {
     if (!r.unlocked) continue;
     const d = dist(m, r);
@@ -334,6 +339,7 @@ function stepMonster(s: GameState, m: Monster, dt: number) {
     if (d < keepOut && d > 0.01) {
       m.x = r.x + ((m.x - r.x) / d) * keepOut;
       m.y = r.y + ((m.y - r.y) / d) * keepOut;
+      m.pushed = true; // pick a new roam spot next tick instead of pushing against the wall forever
     }
   }
 
@@ -364,6 +370,8 @@ function stepMonster(s: GameState, m: Monster, dt: number) {
 export function applyInput(s: GameState, pid: string, x: number, y: number, heading: number, flash: boolean, z = 0) {
   const p = s.players[pid];
   if (!p) return;
+  p.connected = true;
+  if (![x, y, z, heading].every(Number.isFinite)) return; // never let NaN into the broadcast state
   p.x = x;
   p.y = y;
   p.z = z;

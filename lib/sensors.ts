@@ -48,42 +48,99 @@ export class Sensors {
   private hasAbsolute = false;
 
   // Pedometer: steps from the accelerometer, for small areas where GPS is useless.
+  // Peak-valley detection with adaptive magnitude + timing thresholds (robust to different phones and
+  // to waving the phone around), Weinberg stride (acceleration swing^¼) scaled by the player's height.
   steps = 0;
-  distance = 0; // metres walked, with stride estimated from cadence
+  distance = 0; // metres walked
   motion = false;
-  stepSensitivity = 1; // 0.6 (sensitive) .. 1.6 (strict)
+  stepSensitivity = 1; // 0.65 (sensitive) .. 1.5 (strict)
+  stride = 0.62; // last stride length, metres
+  strideScale = 1; // manual correction from the menu
+  height = 1.65; // player's height in metres: sets the stride scale and the camera's eye height
+  /** Steps waiting for a second one in rhythm (a single bump is not walking). */
+  private pending: number[] = [];
   private grav = 9.8;
   private smooth = 0;
-  private above = false;
+  private hunting: "peak" | "valley" = "peak";
+  private ext = 0; // running max (when hunting a peak) or min (valley)
+  private extT = 0;
+  private peak = 0;
+  private peakT = 0;
   private lastStep = 0;
+  private avgAmp = 2; // typical peak-to-valley swing of this phone/person
+  private avgInt = 0.55; // typical seconds per step
+  private normW = 0; // typical Weinberg factor, so stride only reacts to *changes* in pace
+  private spin = 0; // fastest rotation since the last step, deg/s
   private motionOn = false;
-  stride = 0.62;
-  strideScale = 1;
 
   private onMotion = (e: DeviceMotionEvent) => {
     const a = e.accelerationIncludingGravity;
     if (!a || a.x === null || a.x === undefined) return;
     const mag = Math.hypot(a.x ?? 0, a.y ?? 0, a.z ?? 0);
-    if (!mag) return;
+    if (!mag || !Number.isFinite(mag)) return;
     this.motion = true;
+    const rr = e.rotationRate;
+    if (rr) this.spin = Math.max(this.spin, Math.hypot(rr.alpha ?? 0, rr.beta ?? 0, rr.gamma ?? 0));
     this.grav += (mag - this.grav) * 0.02; // slow average = gravity
-    const v = mag - this.grav;
-    this.smooth += (v - this.smooth) * 0.35;
-    const now = performance.now();
-    const hi = 1.0 * this.stepSensitivity;
-    if (!this.above && this.smooth > hi && now - this.lastStep > 280) {
-      this.above = true;
-      // Faster cadence = longer stride (roughly 0.55 m slow … 0.75 m brisk).
-      const interval = this.lastStep ? (now - this.lastStep) / 1000 : 0.55;
-      const cadence = 1 / Math.min(1.2, Math.max(0.28, interval));
-      this.stride += (Math.min(0.78, Math.max(0.5, 0.25 + 0.2 * cadence)) - this.stride) * 0.3;
-      this.lastStep = now;
-      this.steps += 1;
-      this.distance += this.stride * this.strideScale;
-    } else if (this.above && this.smooth < hi * 0.25) {
-      this.above = false;
+    this.smooth += (mag - this.grav - this.smooth) * 0.3; // low-pass: walking is 1–3 Hz
+    const v = this.smooth;
+    const now = performance.now() / 1000;
+    const hyst = Math.max(0.25, this.avgAmp * 0.2) * this.stepSensitivity;
+    if (this.hunting === "peak") {
+      if (v > this.ext) {
+        this.ext = v;
+        this.extT = now;
+      } else if (v < this.ext - hyst) {
+        this.peak = this.ext;
+        this.peakT = this.extT;
+        this.hunting = "valley";
+        this.ext = v;
+      }
+    } else {
+      if (v < this.ext) {
+        this.ext = v;
+        this.extT = now;
+      } else if (v > this.ext + hyst) {
+        this.onPeakValley(this.peak, this.ext, now);
+        this.hunting = "peak";
+        this.ext = v;
+      }
     }
   };
+
+  private onPeakValley(peak: number, valley: number, now: number) {
+    const amp = peak - valley;
+    const minAmp = Math.max(0.9, this.avgAmp * 0.45) * this.stepSensitivity;
+    const gap = now - this.lastStep;
+    const spin = this.spin;
+    if (amp < minAmp || gap < 0.26) return; // too weak, or too soon after the last one
+    this.spin = 0;
+    if (spin > 280 || amp > this.avgAmp * 4 + 4) return; // waving / swinging / bumping the phone, not a step
+    this.avgAmp += (Math.min(amp, this.avgAmp * 2.5) - this.avgAmp) * 0.15;
+    this.lastStep = now;
+    if (gap > 1.6) {
+      // first step after standing still: hold it until a second one confirms you're walking
+      this.pending = [amp];
+      return;
+    }
+    this.avgInt += (Math.min(1.2, Math.max(0.3, gap)) - this.avgInt) * 0.25;
+    for (const p of this.pending) this.credit(p);
+    this.pending = [];
+    this.credit(amp);
+  }
+
+  private credit(amp: number) {
+    // Weinberg: stride ∝ swing^¼. Normalise by this phone's typical swing so different phones agree,
+    // then let the person's height and cadence set the actual length (linear height–frequency model).
+    const w = Math.pow(amp, 0.25);
+    this.normW = this.normW ? this.normW + (w - this.normW) * 0.05 : w;
+    const ratio = Math.min(1.2, Math.max(0.82, w / this.normW));
+    const f = Math.min(2.6, Math.max(1, 1 / this.avgInt));
+    const base = this.height * (0.2 + 0.11 * f); // ≈0.40×height at a normal 1.8 steps/s
+    this.stride = Math.min(1.0, Math.max(0.3, base * Math.sqrt(ratio)));
+    this.steps += 1;
+    this.distance += this.stride * this.strideScale;
+  }
 
   /** Must be called from a tap (iOS asks for motion permission). */
   async startMotion() {
@@ -156,7 +213,9 @@ export class Sensors {
   }
 
   /** Must be called from a tap (iOS asks for motion permission). */
+  private compassOn = false;
   async startCompass() {
+    if (this.compassOn) return true; // listeners are added once; calling again must not double them
     const DOE = window.DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> } | undefined;
     // Ask (iOS); if it isn't granted we still listen, since some browsers don't need it.
     if (DOE?.requestPermission) await DOE.requestPermission().catch(() => "denied");
@@ -170,7 +229,9 @@ export class Sensors {
       // Relative (gyro) orientation: Android "deviceorientation" and iOS alpha are both relative.
       if (!ev.absolute && ev.alpha !== null && ev.beta !== null) {
         const orient = (screen.orientation?.angle ?? 0) as number;
-        this.rawGyro = (compassFromEuler(ev.alpha ?? 0, ev.beta ?? 90, ev.gamma ?? 0) + orient + 360) % 360;
+        const g = compassFromEuler(ev.alpha ?? 0, ev.beta ?? 90, ev.gamma ?? 0);
+        if (!Number.isFinite(g)) return; // phone lying exactly flat: no camera direction
+        this.rawGyro = (g + orient + 360) % 360;
         if (!this.gyro) this.gyroHeading = this.rawGyro;
         this.gyro = true;
         this.hist.push({ t: performance.now(), a: ev.alpha ?? 0, b: ev.beta ?? 90, g: ev.gamma ?? 0 });
@@ -183,6 +244,7 @@ export class Sensors {
         if (!this.compass) this.pitch = clamp((ev.beta ?? 90) - 90, -60, 60);
       }
     };
+    this.compassOn = true;
     window.addEventListener("deviceorientationabsolute", onAbs as EventListener);
     window.addEventListener("deviceorientation", onRel);
     return true;
@@ -198,6 +260,7 @@ export class Sensors {
     } else {
       h = compassFromEuler(e.alpha ?? 0, beta, gamma);
     }
+    if (!Number.isFinite(h)) return;
     const orient = (screen.orientation?.angle ?? 0) as number;
     this.rawHeading = (h + orient + 360) % 360;
     this.pitch = clamp(beta - 90, -60, 60);

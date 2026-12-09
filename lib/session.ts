@@ -43,6 +43,7 @@ export class Session {
   onChange: () => void = () => {};
   onEvent: (e: GameEvent) => void = () => {};
   private lastSeq = 0;
+  private inputOn = false;
   private timers: ReturnType<typeof setInterval>[] = [];
   private tick = 0;
 
@@ -110,8 +111,9 @@ export class Session {
       if (this.state) {
         // late join or reconnect
         if (!this.state.players[m.id]) {
+          if (Object.keys(this.state.players).length >= 4) return this.host?.sendTo(peer, { type: "kick", reason: "Game is full (4 players)." });
           const color = PLAYER_COLORS[Object.keys(this.state.players).length % PLAYER_COLORS.length];
-          this.state.players[m.id] = newPlayer({ id: m.id, name: m.name, color });
+          this.state.players[m.id] = newPlayer({ id: m.id, name: m.name.slice(0, 12) || "GUEST", color });
           this.lobby.push({ id: m.id, name: m.name, color });
         }
         this.state.players[m.id].connected = true;
@@ -129,6 +131,7 @@ export class Session {
       return;
     }
     if (!this.state || !pid) return;
+    if (m.type === "act" && m.a === "finishmap") return; // only the host opens the park
     if (m.type === "in") applyInput(this.state, pid, m.x, m.y, m.heading, m.flash, m.z ?? 0);
     else if (m.type === "act") applyAction(this.state, pid, m.a, m.id);
   }
@@ -162,14 +165,17 @@ export class Session {
       this.settings = m.settings;
       this.onChange();
     } else if (m.type === "start") {
-      const first = !this.state;
       this.origin = m.origin;
       this.move = m.move;
       this.state = m.state;
       this.lastSeq = m.state.seq;
-      if (first) this.timers.push(setInterval(() => this.sendInput(), 100));
+      if (!this.inputOn) {
+        this.inputOn = true;
+        this.timers.push(setInterval(() => this.sendInput(), 100));
+      }
       this.onChange();
     } else if (m.type === "snap") {
+      if (!this.inputOn) return; // wait for "start" (it sets everything up); a snap can arrive first
       this.state = m.state;
       this.drainEvents();
     } else if (m.type === "kick") {

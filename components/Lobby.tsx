@@ -5,7 +5,6 @@ import type { Sound } from "@/lib/audio";
 import { PACES, type MoveMode, type PaceKey } from "@/lib/config";
 import type { Sensors } from "@/lib/sensors";
 import { Session } from "@/lib/session";
-import { xrSupported } from "@/lib/xr";
 
 export type LobbyMode = "host" | "join" | "solo";
 
@@ -13,7 +12,6 @@ export async function enableSensors(sensors: Sensors, sound: Sound, video: HTMLV
   sound.init();
   // iOS only allows these permission prompts directly from a tap, so ask for motion first
   await Promise.all([sensors.startCompass(), sensors.startMotion()]);
-  sensors.startGps();
   if (video) await sensors.startCamera(video);
 }
 
@@ -64,11 +62,21 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState("");
   const [enabled, setEnabled] = useState(false);
-  const [move, setMove] = useState<MoveMode>("ar");
-  const [arOk, setArOk] = useState<boolean | null>(null);
+  const [move, setMove] = useState<MoveMode>("steps");
+  const [height, setHeight] = useState(() => sensors.height);
+  const [sens, setSens] = useState(() => sensors.stepSensitivity);
   useEffect(() => {
-    xrSupported().then(setArOk);
-  }, []);
+    const h = Number(localStorage.getItem("ah-height"));
+    if (h >= 1 && h <= 2.2) {
+      sensors.height = h;
+      setHeight(h);
+    }
+    const k = Number(localStorage.getItem("ah-sens"));
+    if (k >= 0.5 && k <= 2) {
+      sensors.stepSensitivity = k;
+      setSens(k);
+    }
+  }, [sensors]);
   const [, force] = useState(0);
   const rerender = useCallback(() => force((n) => n + 1), []);
   const video = useRef<HTMLVideoElement>(null);
@@ -219,12 +227,36 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
               </button>
             ) : (
               <>
-                <div className="checks">
-                  <div className={`check ${arOk ? "ok" : arOk === false ? "bad" : "wait"}`}>
-                    <b>{arOk ? "✓" : arOk === false ? "✕" : "…"}</b> AR TRACKING <em>{arOk ? "SUPPORTED · BEST ACCURACY" : arOk === false ? "NOT ON THIS PHONE · PICK STEP TRACKING" : "CHECKING"}</em>
-                  </div>
+                <Checks sensors={sensors} needGps={false} needSteps={move === "steps"} />
+                <div className="field">
+                  <label>YOUR HEIGHT · SETS YOUR STEP LENGTH</label>
+                  <Seg
+                    value={height}
+                    options={[[1.1, "110"], [1.3, "130"], [1.5, "150"], [1.65, "165"], [1.8, "180"], [1.95, "195"]]}
+                    onChange={(v) => {
+                      sensors.height = v;
+                      setHeight(v);
+                      localStorage.setItem("ah-height", String(v));
+                    }}
+                  />
+                  <p className="tiny">CM · pick the closest. Kids take much shorter steps, so this matters.</p>
                 </div>
-                <Checks sensors={sensors} needGps={move === "gps"} needSteps={move === "steps" || (move === "ar" && arOk === false)} />
+                <div className="field">
+                  <label>STEP TEST · WALK 10 NORMAL STEPS</label>
+                  <Seg
+                    value={sens}
+                    options={[[1.4, "STRICT"], [1, "NORMAL"], [0.7, "SENSITIVE"]]}
+                    onChange={(v) => {
+                      sensors.stepSensitivity = v;
+                      setSens(v);
+                      localStorage.setItem("ah-sens", String(v));
+                    }}
+                  />
+                  <p className="tiny">
+                    Holding the phone up like a camera, walk 10 steps. The counter above should go up by about 10. Too few? SENSITIVE.
+                    Counting while you stand still? STRICT.
+                  </p>
+                </div>
               </>
             )}
           </div>
@@ -237,20 +269,16 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
               <label>MOVEMENT</label>
               <Seg
                 value={move}
-                options={[["ar", "AR"], ["steps", "STEPS"], ["gps", "GPS"], ["joystick", "TEST"]]}
+                options={[["steps", "STEP TRACKING"], ["joystick", "TEST ON A COMPUTER"]]}
                 onChange={(v) => {
                   setMove(v);
                   session.setSettings({ radius: v === "gps" ? 60 : v === "joystick" ? session.settings.radius : 15 });
                 }}
               />
               <p className="tiny">
-                {move === "ar"
-                  ? "BEST · real AR camera tracking (Android Chrome), accurate to centimetres. Each player picks AR or step tracking with a button in the game. Everyone calibrates on the same spot + landmark."
-                  : move === "steps"
-                  ? "PLAYGROUNDS & SMALL SPACES · counts your real steps + gyro. Everyone calibrates on the same spot + landmark."
-                  : move === "gps"
-                    ? "BIG OUTDOOR PARKS ONLY (60m+) · GPS is ±5–10m"
-                    : "TESTING ON A COMPUTER · no walking needed"}
+                {move === "steps"
+                  ? "Counts your real steps + gyro, corrected by the paths you mapped. Everyone starts on the SAME SPOT, aims at the same landmark and calibrates together."
+                  : "TESTING ON A COMPUTER · no walking needed"}
               </p>
             </div>
             <div className="field">

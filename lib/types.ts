@@ -40,6 +40,8 @@ export interface Monster {
   x: number;
   y: number;
   facing: number;
+  /** pushed out of a sanctuary room this tick (host only) */
+  pushed?: boolean;
   state: MonsterState;
   target: string | null;
   lit: number; // seconds of continuous light (0..POP_TIME)

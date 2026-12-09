@@ -196,7 +196,17 @@ export function generateFromCrumbs(crumbs: Crumb[], seed: number): World & { rad
         bi = i;
       }
     }
-    return bi >= 0 ? bi : Math.floor(rng() * pts.length);
+    if (bi >= 0) return bi;
+    // random tries all failed: take the best unused spot anywhere (ignoring avoidStart), or none
+    for (let i = 0; i < pts.length; i++) {
+      if (used.has(i)) continue;
+      const g = taken.reduce((m, q) => Math.min(m, dist(pts[i], q)), Infinity);
+      if (g > bg) {
+        bg = g;
+        bi = i;
+      }
+    }
+    return bi; // -1 = every spot is used: skip this spawn
   };
   const claim = (i: number) => {
     used.add(i);
@@ -207,14 +217,29 @@ export function generateFromCrumbs(crumbs: Crumb[], seed: number): World & { rad
   const rooms: Room[] = [];
   const roomCount = radius >= 30 ? 3 : radius >= 12 ? 2 : 1;
   for (let i = 0; i < roomCount; i++) {
-    const p = claim(far(radius * 0.6, radius * 0.3));
+    const ri = far(radius * 0.6, radius * 0.3);
+    if (ri < 0) break;
+    const p = claim(ri);
     rooms.push({ id: id("r"), name: ["STAFF ROOM", "FIRST AID", "LOST & FOUND"][i], ...p, cost: i === 0 ? 4 : 6, unlocked: false });
   }
   const booths: Booth[] = [];
-  for (let i = 0; i < (radius >= 12 ? 2 : 1); i++) booths.push({ id: id("b"), ...claim(far(radius * 0.5, radius * 0.2)) });
+  for (let i = 0; i < (radius >= 12 ? 2 : 1); i++) {
+    const bi = far(radius * 0.5, radius * 0.2);
+    if (bi >= 0) booths.push({ id: id("b"), ...claim(bi) });
+  }
+  // Survival items first, so a small map still gets them.
+  const place = (kind: Item["kind"], gap: number, avoid: number) => {
+    const i = far(gap, avoid);
+    if (i < 0) return;
+    const p = claim(i);
+    items.push({ id: id("p"), kind, x: p.x, y: p.y, z: p.z });
+  };
+  for (let i = 0; i < Math.max(2, Math.round(pts.length / 25)); i++) place("battery", 3, radius * 0.3);
+  for (let i = 0; i < 2; i++) place("bigcoin", 3, radius * 0.4);
 
   // Coin trails hop along neighbouring walked spots, so they follow real walkways.
   const trail = (start: number, len: number) => {
+    if (start < 0 || used.has(start)) return -1;
     let cur = start;
     let dir: Vec | null = null;
     let last = -1;
@@ -243,7 +268,7 @@ export function generateFromCrumbs(crumbs: Crumb[], seed: number): World & { rad
   };
   // starter trail: begins a couple of metres from the start spot
   let s0 = pts.findIndex((p) => Math.hypot(p.x, p.y) > 2 && Math.hypot(p.x, p.y) < 5);
-  if (s0 < 0) s0 = far(2);
+  if (s0 < 0 || used.has(s0)) s0 = far(2);
   trail(s0, 4);
   const trails = Math.max(3, Math.round(pts.length / 14));
   for (let t = 0; t < trails; t++) {
@@ -258,17 +283,6 @@ export function generateFromCrumbs(crumbs: Crumb[], seed: number): World & { rad
     }
   }
   const loose = Math.round(pts.length / 10);
-  for (let i = 0; i < loose; i++) {
-    const p = claim(far(1.8, 1));
-    items.push({ id: id("c"), kind: "coin", x: p.x, y: p.y, z: p.z });
-  }
-  for (let i = 0; i < Math.max(3, Math.round(pts.length / 25)); i++) {
-    const p = claim(far(3, radius * 0.3));
-    items.push({ id: id("p"), kind: "battery", x: p.x, y: p.y, z: p.z });
-  }
-  for (let i = 0; i < 2; i++) {
-    const p = claim(far(3, radius * 0.4));
-    items.push({ id: id("p"), kind: "bigcoin", x: p.x, y: p.y, z: p.z });
-  }
+  for (let i = 0; i < loose; i++) place("coin", 1.8, 1);
   return { items, rooms, booths, radius };
 }

@@ -22,6 +22,8 @@ export function angleDiff(a: number, b: number) {
 }
 
 export function lerpAngle(a: number, b: number, t: number) {
+  if (!Number.isFinite(a)) return Number.isFinite(b) ? b : 0;
+  if (!Number.isFinite(b)) return a;
   return (a + angleDiff(a, b) * t + 360) % 360;
 }
 
