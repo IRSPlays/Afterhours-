@@ -516,12 +516,13 @@ canvas.gl { display: none; }
 /* ============================================================ camcorder (play view) */
 .cam { position: absolute; inset: 0; pointer-events: none; }
 .cam-scratch {
-  background: url("/tex/scratches.jpg") center / cover; mix-blend-mode: screen; opacity: 0.16;
-  animation: scratchJump 0.42s steps(1) infinite;
+  inset: -30%; background: url("/tex/scratches.jpg") center / 70% auto; mix-blend-mode: screen; opacity: 0.16;
+  animation: scratchJump 0.42s steps(1) infinite; will-change: transform;
 }
+/* only transforms change, so the GPU just slides the same picture around: nothing is redrawn */
 @keyframes scratchJump {
-  0% { background-position: 0 0; } 25% { background-position: 37% 12%; transform: scaleX(-1); }
-  50% { background-position: 71% 55%; transform: none; } 75% { background-position: 14% 83%; transform: scaleY(-1); }
+  0% { transform: translate(0, 0); } 25% { transform: translate(-9%, 4%) scaleX(-1); }
+  50% { transform: translate(7%, -6%); } 75% { transform: translate(-4%, 8%) scaleY(-1); }
 }
 .cam-smudge { background: url("/tex/smudge.jpg") center / cover; mix-blend-mode: screen; opacity: 0.09; transition: opacity 0.3s; }
 .play.phase-dark.flash-on .cam-smudge { opacity: 0.22; }
@@ -629,7 +630,7 @@ canvas.gl { display: none; }
 
 .pager {
   position: absolute; left: -2px; right: -4px; bottom: -24px; height: calc(204px + var(--safe-b));
-  transform: rotate(-2.4deg); transform-origin: 50% 0; filter: drop-shadow(0 -10px 24px rgba(0,0,0,0.75)); z-index: 2;
+  transform: rotate(-2.4deg); transform-origin: 50% 0; z-index: 2;
   font-family: var(--hud);
 }
 .pg-body, .pg-body::before, .pg-body::after {
@@ -896,3 +897,42 @@ canvas.gl { display: none; }
 .lowfx .pager.flicker .pg-led i { animation: none; }
 .lowfx .panel, .lowfx .calib-panel, .lowfx .mapping, .lowfx .end .stats, .lowfx .memo { box-shadow: 0 6px 12px rgba(0,0,0,0.5); }
 .lowfx .action-btn { animation: none; }
+
+/* the pager's shadow on the camera picture: a plain gradient strip (a drop-shadow filter had to be
+   redrawn every frame, because the tracker inside the pager changes every frame) */
+.pager::before { content: ""; position: absolute; left: 0; right: 0; top: -34px; height: 40px; background: linear-gradient(transparent, rgba(0,0,0,0.7)); pointer-events: none; }
+.home-pager::before { display: none; }
+.cam-scratch, .crt .roll, .pg-light, .pager { contain: layout paint; }
+
+/* ============================================================ readability: text on textures */
+/* paper: a light wash over the texture so typed text stands out from the creases */
+.panel, .calib-panel, .mapping, .end .stats, .panel.handbook {
+  background-image: linear-gradient(rgba(244,236,210,0.6), rgba(244,236,210,0.6)), url("/tex/paper.jpg");
+  background-size: cover; background-position: center;
+}
+.panel p, .calib-panel p, .mapping p, .handbook .btn, .panel .seg button, .handbook .seg button, .panel .checks { color: #1a1008; }
+.panel .tiny, .calib-panel .tiny, .mapping .tiny, .panel .field label, .handbook .field label, .handbook h3, .handbook .tiny, .panel h3 { color: #3a2814; }
+/* the PA strip: less grime, darker and bigger type, a shorter fade */
+.pa::before { opacity: 0.3; }
+.pa span { font-size: 14px; color: #120a02; -webkit-mask-image: linear-gradient(90deg, #000 78%, rgba(0,0,0,0.55)); mask-image: linear-gradient(90deg, #000 78%, rgba(0,0,0,0.55)); }
+.pa { background-image: linear-gradient(rgba(244,236,210,0.5), rgba(244,236,210,0.5)), url("/tex/paper.jpg"); background-size: cover; }
+/* the amber screen: brighter text, cracks and burn-in pushed back, scan roll kept off the numbers */
+.pg-stats { color: #ffc56a; text-shadow: 0 0 5px rgba(255,150,40,0.8), 0 0 1px #000; }
+.pager.alarm .pg-stats { color: #ff7a4a; }
+.pg-stats .row { font-size: 17px; }
+.pg-stats .st { font-size: 13px; opacity: 0.9; }
+.pg-stats .st.dim { opacity: 0.65; }
+.trk-lbl { font-size: 14px; color: #ffc56a; text-shadow: 0 0 1px #000, 0 0 4px rgba(0,0,0,0.9); }
+.crt .glass { stroke: rgba(255,240,210,0.22); fill: rgba(255,255,255,0.04); }
+.crt .burn { opacity: 0.035; left: 8px; }
+.crt .dead { right: auto; width: 116px; top: 92px; }
+.crt .roll { right: auto; width: 120px; }
+/* marker writing on the grimy plastic */
+.pg-name { color: #120f2e; text-shadow: 0 1px 0 rgba(255,255,255,0.35); }
+.sticky { font-size: 14px; color: #1a1408; }
+/* buttons: fewer scratches across the labels */
+.pg-light::before, .home-pager .hb-host::before, .btn::before { opacity: 0.22; }
+.pg-light span, .btn, .home-pager .hb span { text-shadow: 0 1px 0 rgba(0,0,0,0.35); }
+.pg-light.on span { text-shadow: 0 1px 0 rgba(255,255,255,0.4); }
+/* world tags: solid dark backing, no colour fringe on the letters */
+.toast { background: rgba(10,5,0,0.86); text-shadow: 0 1px 0 #000; }

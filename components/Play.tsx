@@ -14,7 +14,7 @@ import { availableAction, MAX_CRUMBS, MIN_CRUMBS } from "@/lib/sim";
 import type { GameEvent, GameState, Phase } from "@/lib/types";
 import { enableSensors } from "./Lobby";
 import { XRTracker, xrSupported } from "@/lib/xr";
-import { perf, setLow } from "@/lib/perf";
+import { perf, RES_K, setLow, setRes, type Res } from "@/lib/perf";
 import { useWakeLock } from "@/lib/wakelock";
 
 /** Visible horizontal FOV of a camera feed shown with object-fit: cover. */
@@ -214,8 +214,8 @@ function Pager({ hud, name, sense, trk, onLight, onPopper, onMenu }: {
         <div className="dead" aria-hidden="true" />
         <div className="roll" aria-hidden="true" />
         <svg className="glass" aria-hidden="true" viewBox="0 0 236 128" preserveAspectRatio="none">
-          <path d="M196 22 L183 31 L170 33 L152 46 M196 22 L209 9 L214 -2 M196 22 L215 30 L232 27 M196 22 L201 41 L195 58 L199 76 M183 31 L178 18" />
-          <circle cx="196" cy="22" r="5" />
+          <path d="M40 22 L53 31 L66 33 L84 46 M40 22 L27 9 L22 -2 M40 22 L21 30 L4 27 M40 22 L35 41 L41 58 L37 76 M53 31 L58 18" />
+          <circle cx="40" cy="22" r="5" />
         </svg>
       </div>
       <div className="pg-tape" aria-hidden="true" />
@@ -693,7 +693,8 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       }
 
       // --- canvases
-      const dpr = perf.low ? 1 : Math.min(2, devicePixelRatio || 1);
+      // 2D overlay: LOW draws at 0.75× (only labels and particles live here); HIGH caps at 1.5×
+      const dpr = Math.max(0.5, (perf.low ? 1 : Math.min(1.5, devicePixelRatio || 1)) * RES_K[perf.res]);
       const w = innerWidth, h = innerHeight;
       view.current = { w, h, heading, pitch };
       for (const c of [fx.current, bg.current]) {
@@ -739,7 +740,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
             tc.height = Math.round(th * dpr);
           }
           const t2 = tc.getContext("2d");
-          if (t2 && tw && (!perf.low || nowMs - trkAt.current > 66)) {
+          if (t2 && tw && nowMs - trkAt.current > (perf.low ? 66 : 33)) {
             trkAt.current = nowMs;
             t2.setTransform(dpr, 0, 0, dpr, 0, 0);
             t2.clearRect(0, 0, tw, th);
@@ -747,6 +748,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           }
         }
         if (gl.current) gl.current.style.display = W3 ? "block" : "none";
+        if (W3) W3.blur = !perf.low;
         if (W3 && basis) {
           const beamK = flashOn ? (battery < 20 && Math.random() < 0.15 ? 0.3 + Math.random() * 0.5 : 1) : 0;
           W3.render({ basis, s, t: now, dt, dark, flashOn, beam: beamK, jump: jump.current, shown: shownPos });
@@ -781,7 +783,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       }
 
       // --- HUD (10 Hz)
-      if (nowMs - hudAt > (perf.low ? 200 : 100) && me) {
+      if (nowMs - hudAt > (perf.low ? 200 : 125) && me) {
         hudAt = nowMs;
         const hs = { ...s, players: { ...s.players, [me.id]: { ...me, x: L.x, y: L.y } } };
         let signal: number | null = null;
@@ -836,12 +838,25 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
     // Frame-rate watchdog: if the first seconds run slowly, switch to LOW graphics by itself
     // (unless the player picked a setting in the menu). LOW also caps drawing at 30 fps.
     let lastDraw = 0, frames = 0, watchStart = 0, watched = false;
+    const dyn = { avg: 16, at: 0 };
     const loop = (ms: number) => {
       raf = requestAnimationFrame(loop);
       if (xr.current?.active) return;
       if (perf.low && ms - lastDraw < 30) return;
+      const frameMs = lastDraw ? ms - lastDraw : 16;
       lastDraw = ms;
       tick(ms);
+      // HIGH: dynamic resolution. If frames keep running long, draw the 3D layer with fewer pixels;
+      // when there's headroom again, sharpen it back up. Much smoother than dropping to LOW.
+      const W3 = world3d.current;
+      if (W3 && !perf.low) {
+        dyn.avg += (Math.min(frameMs, 100) - dyn.avg) * 0.05;
+        if (ms - dyn.at > 1000) {
+          dyn.at = ms;
+          if (dyn.avg > 24 && W3.scale > 0.65) W3.scale = Math.max(0.65, W3.scale - 0.1);
+          else if (dyn.avg < 18 && W3.scale < 1) W3.scale = Math.min(1, W3.scale + 0.05);
+        }
+      }
       if (!watched) {
         if (!watchStart) watchStart = ms + 1500; // ignore start-up hiccups
         else if (ms > watchStart) {
@@ -1308,6 +1323,26 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
                     className={perf.low === v ? "on" : ""}
                     onClick={() => {
                       setLow(v);
+                      sound.click();
+                      setPaused(false);
+                      setTimeout(() => setPaused(true));
+                    }}
+                  >
+                    {l}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="field">
+              <label>RESOLUTION · LOWER = FASTER, LESS SHARP</label>
+              <div className="seg">
+                {([["high", "HIGH"], ["medium", "MEDIUM"], ["low", "LOW"]] as [Res, string][]).map(([v, l]) => (
+                  <button
+                    key={v}
+                    className={perf.res === v ? "on" : ""}
+                    onClick={() => {
+                      setRes(v);
+                      sensors.applyRes();
                       sound.click();
                       setPaused(false);
                       setTimeout(() => setPaused(true));

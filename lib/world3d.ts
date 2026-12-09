@@ -10,6 +10,7 @@ import { GRAB_TIME, LIGHT_CONE, POP_TIME, scaleOf } from "./config";
 import type { CamBasis } from "./camera";
 import type { GameState } from "./types";
 import { Pooper, pooperKit } from "./pooper";
+import { perf, RES_K } from "./perf";
 
 export interface Frame3D {
   basis: CamBasis;
@@ -202,6 +203,8 @@ export class World3D {
   private scene = new THREE.Scene();
   private cam = new THREE.PerspectiveCamera(50, 1, 0.05, 140);
   private low: boolean;
+  /** Dynamic resolution (HIGH): 0.65..1, set by the game loop from the measured frame time. */
+  scale = 1;
   private hemi: THREE.HemisphereLight;
   private sun: THREE.DirectionalLight;
   private spot: THREE.SpotLight;
@@ -214,6 +217,13 @@ export class World3D {
   private coinShadows: THREE.InstancedMesh;
   private poopers = new Map<string, { p: Pooper; seen: number; px: number; py: number }>();
   private jumpP: Pooper | null = null;
+  private blurMat: THREE.MeshBasicMaterial;
+  private blurScene = new THREE.Scene();
+  private blurCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  private lastFwd: [number, number, number] | null = null;
+  private turn = 0; // smoothed camera turn speed, rad/s
+  /** Motion blur on/off (HIGH only; the game turns it off with LOW). */
+  blur = true;
   private jumpRig = new THREE.Group();
   private jumpLight: THREE.PointLight;
   private jumpVeil: THREE.Mesh;
@@ -234,8 +244,18 @@ export class World3D {
   private constructor(canvas: HTMLCanvasElement, low: boolean) {
     this.canvas = canvas;
     this.low = low;
-    this.r = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: !low, powerPreference: "high-performance", premultipliedAlpha: true });
+    // HIGH keeps last frame's pixels so motion blur can fade them instead of clearing (see render()).
+    this.r = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: !low, powerPreference: "high-performance", premultipliedAlpha: true, preserveDrawingBuffer: !low });
     this.r.setClearColor(0x000000, 0);
+    this.r.autoClear = false;
+    // motion blur: one full-screen quad that multiplies what's already there by `keep` (colour and alpha alike,
+    // so the premultiplied canvas stays valid). Then the new frame is drawn over the fading old one.
+    this.blurMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff, transparent: true, opacity: 0, depthTest: false, depthWrite: false, toneMapped: false,
+      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
+      blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.SrcAlphaFactor,
+    });
+    this.blurScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.blurMat));
     this.r.toneMapping = THREE.ACESFilmicToneMapping;
     this.r.toneMappingExposure = 1.0;
     this.r.shadowMap.enabled = !low;
@@ -331,8 +351,10 @@ export class World3D {
   /** Match the camera picture: same pose and lens as the 2D projection. */
   private syncCamera(b: CamBasis) {
     const { w, h } = b;
-    // LOW draws the 3D layer at 3/4 resolution and lets the browser stretch it: far fewer pixels to shade.
-    const dpr = this.low ? 0.75 : Math.min(1.5, devicePixelRatio || 1);
+    // LOW draws the 3D layer at 0.6× and lets the browser stretch it: far fewer pixels to shade.
+    // HIGH starts sharp and gives up resolution (down to 0.65×) whenever frames run long: see `scale`.
+    const raw = Math.max(0.4, (this.low ? 1 : Math.min(1.5, devicePixelRatio || 1) * this.scale) * RES_K[perf.res]);
+    const dpr = Math.round(raw * 20) / 20; // 0.05 steps, so small changes don't resize every frame
     if (w !== this.size.w || h !== this.size.h || dpr !== this.size.dpr) {
       this.size = { w, h, dpr };
       this.r.setPixelRatio(dpr);
@@ -747,6 +769,26 @@ export class World3D {
       }
     }
 
+    // ---- motion blur (HIGH): the faster the camera turns, the longer the trail. Strong during the jumpscare rush.
+    const fwd: [number, number, number] = [b.m[6], b.m[7], b.m[8]];
+    if (this.lastFwd && dt > 0) {
+      const d = fwd[0] * this.lastFwd[0] + fwd[1] * this.lastFwd[1] + fwd[2] * this.lastFwd[2];
+      const w = Math.acos(Math.min(1, Math.max(-1, d))) / Math.max(dt, 1 / 120);
+      this.turn += (w - this.turn) * Math.min(1, dt * 12);
+    }
+    this.lastFwd = fwd;
+    const jb = F.jump ? t - F.jump.at : 9;
+    // starts at a slow look-around (~30°/s), full trail at a quick head turn (~170°/s)
+    let keep = Math.min(0.6, Math.max(0, (this.turn - 0.5) / 2.5) * 0.6);
+    if (jb < 0.5) keep = Math.max(keep, 0.55 * (1 - jb / 0.5));
+    if (this.low || !this.blur || keep < 0.03) {
+      this.r.clear();
+    } else {
+      this.blurMat.opacity = keep;
+      this.r.render(this.blurScene, this.blurCam);
+      this.r.clearDepth();
+      this.r.clearStencil();
+    }
     this.r.render(this.scene, this.cam);
   }
 

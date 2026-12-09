@@ -1,5 +1,5 @@
 // Phone hardware: rear camera (+ real torch where the browser allows it), GPS and compass.
-import { perf } from "./perf";
+import { perf, RES_CAM } from "./perf";
 import { clamp, lerpAngle } from "./geo";
 
 type OrientationEvt = DeviceOrientationEvent & { webkitCompassHeading?: number };
@@ -167,9 +167,7 @@ export class Sensors {
       this.stream = await navigator.mediaDevices.getUserMedia({
         // The picture is only a backdrop: LOW asks for a small, 24 fps feed, which the camera
         // and the GPU handle far more cheaply. Never more than 30 fps (some phones default to 60).
-        video: perf.low
-          ? { facingMode: { ideal: "environment" }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24, max: 30 } }
-          : { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } },
+        video: { facingMode: { ideal: "environment" }, ...this.camSize() },
         audio: false,
       });
       this.track = this.stream.getVideoTracks()[0];
@@ -300,6 +298,17 @@ export class Sensors {
   }
 
   /** Release the camera (WebXR needs it for itself). */
+  /** Camera size for the chosen resolution; LOW graphics also lowers the frame rate. */
+  private camSize() {
+    const [w, h] = RES_CAM[perf.res];
+    return { width: { ideal: w }, height: { ideal: h }, frameRate: perf.low ? { ideal: 20, max: 24 } : { ideal: 30, max: 30 } };
+  }
+
+  /** Apply a new resolution choice to the running camera (no restart needed). */
+  applyRes() {
+    this.track?.applyConstraints(this.camSize()).catch(() => {});
+  }
+
   /** Turn the camera off but remember it's allowed (the lobby doesn't show it, so it shouldn't run). */
   pauseCamera() {
     this.stream?.getTracks().forEach((t) => t.stop());

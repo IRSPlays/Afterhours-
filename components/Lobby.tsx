@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Sound } from "@/lib/audio";
 import { PACES, type MoveMode, type PaceKey } from "@/lib/config";
 import { useWakeLock } from "@/lib/wakelock";
-import { perf, setLow } from "@/lib/perf";
+import { perf, setLow, setRes, type Res } from "@/lib/perf";
 import { iceServers } from "@/lib/net";
 import type { Sensors } from "@/lib/sensors";
 import { Session } from "@/lib/session";
@@ -139,6 +139,7 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
   };
 
   const [low, setLowState] = useState(perf.low);
+  const [res, setResState] = useState<Res>(perf.res);
   const enable = async () => {
     sound.rec();
     await enableSensors(sensors, sound, video.current);
@@ -253,6 +254,18 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
                     onChange={(v) => {
                       setLow(v === "low");
                       setLowState(v === "low");
+                      setResState(perf.res); // follows graphics unless picked
+                    }}
+                  />
+                </div>
+                <div className="field">
+                  <label>RESOLUTION · LOWER = FASTER, LESS SHARP</label>
+                  <Seg
+                    value={res}
+                    options={[["high", "HIGH"], ["medium", "MEDIUM"], ["low", "LOW"]]}
+                    onChange={(v) => {
+                      setRes(v);
+                      setResState(v);
                     }}
                   />
                 </div>
