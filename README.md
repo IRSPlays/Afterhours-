@@ -66,7 +66,7 @@ Move with WASD, turn with the arrow keys or by dragging, and press F for the fla
 | Camera, torch, compass, gyro, step detector | `lib/sensors.ts` |
 | Path-matching filter for step tracking | `lib/pdr.ts` |
 | "Fake AR": drawing things over the camera by bearing and distance | `lib/render.ts` |
-| Synthesised audio: hum, music box, heartbeat, stingers | `lib/audio.ts` |
+| Sound: real CC0 recordings (music, ambience, effects) mixed with WebAudio | `lib/audio.ts`, `public/sfx/` ([credits](public/sfx/CREDITS.md)) |
 | Screens | `components/` |
 
 Tuning values (battery length, monster speed, catch range…) are in `lib/config.ts`.

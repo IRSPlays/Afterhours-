@@ -154,7 +154,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
   const [bump, setBump] = useState(0);
 
   const flash = useRef(false);
-  const local = useRef({ x: 0, y: 0, z: 0, simHeading: 0, joy: { x: 0, y: 0 }, gpsSeen: -1, distSeen: -1, tx: 0, ty: 0, keys: new Set<string>(), pfOn: false, drift: 0, lastT: -1, lastTAt: 0 });
+  const local = useRef({ x: 0, y: 0, z: 0, simHeading: 0, joy: { x: 0, y: 0 }, gpsSeen: -1, distSeen: -1, tx: 0, ty: 0, keys: new Set<string>(), pfOn: false, drift: 0, lastT: -1, lastTAt: 0, hunters: new Set<string>() });
   const pf = useRef(new PathFilter());
   const calSrc = useRef<"gyro" | "compass" | "sim" | null>(null);
   const particles = useRef<Particle[]>([]);
@@ -333,7 +333,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
     fonts.current = { hud: f("--font-hud", "monospace"), type: f("--font-type", "monospace"), display: f("--font-display", "sans-serif"), party: f("--font-party", "cursive") };
     if (video.current) sensors.attach(video.current);
     // debug handle for testing (open the page with ?debug)
-    if (location.search.includes("debug")) (window as unknown as { __afterhours?: Session }).__afterhours = session;
+    if (location.search.includes("debug")) Object.assign(window, { __afterhours: session, __sound: sound });
     setHasCam(!!sensors.stream);
 
     const st = session.state;
@@ -577,7 +577,14 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       }
 
       // --- sound
-      sound.setHum(s.phase === "lights" ? 1 : s.phase === "flicker" ? (Math.random() < 0.3 ? 0 : 1) : 0);
+      sound.update(s.phase, danger);
+      // a guest has just started hunting YOU: it growls, from its direction
+      for (const m of s.monsters) {
+        const huntingMe = m.state === "hunt" && m.target === session.myId;
+        if (huntingMe && !L.hunters.has(m.id)) sound.growl(Math.sin((angleDiff(heading, bearing(L, m)) * Math.PI) / 180));
+        if (huntingMe) L.hunters.add(m.id);
+        else L.hunters.delete(m.id);
+      }
       sound.setStatic(danger * 0.7);
       const T = timing.current;
       const hear = 38 * Math.max(sk, 0.5);

@@ -1,48 +1,74 @@
-// All sound is synthesised live with WebAudio: no audio files to load.
+// Sound: real recordings (CC0, see public/sfx/CREDITS.md) mixed live with WebAudio.
+//  - long music/ambience loops stream through <audio> elements (low memory on slow phones)
+//  - short effects are decoded once and fired instantly
+//  - everything can go through a big empty-hall reverb
+//  - if a file can't load, the old synthesised version plays instead
+import type { Phase } from "./types";
+
+const SHOTS = [
+  "click", "coin", "battery", "ticket", "unlock", "deny", "pop", "popper", "zap", "blackout", "lightson", "strings",
+  "dissonant", "heartbeat", "giggle", "reversedlaugh", "whisper", "childwhisper", "jumpscare", "growl", "footsteps", "win",
+] as const;
+type Shot = (typeof SHOTS)[number];
+const LOOPS = ["carnival", "hum", "flicker", "drone", "chase", "musicbox"] as const;
+type LoopName = (typeof LOOPS)[number];
+
+interface Loop {
+  el: HTMLAudioElement;
+  gain: GainNode;
+  pan: StereoPannerNode | null;
+  target: number;
+}
+
 export class Sound {
   ctx: AudioContext | null = null;
   private master!: GainNode;
-  private hum!: GainNode;
+  private verb!: ConvolverNode;
+  private verbIn!: GainNode;
   private noise!: GainNode;
   private noiseBuf!: AudioBuffer;
+  private bufs = new Map<Shot, AudioBuffer>();
+  private loops = new Map<LoopName, Loop>();
+  private boxSeen = 0;
+  private nextAmb = 0;
+  private phase: Phase | null = null;
   private note = 0;
   speech = true;
 
   init() {
     if (this.ctx) {
       this.ctx.resume();
+      for (const l of this.loops.values()) if (l.el.paused) l.el.play().catch(() => {});
       return;
     }
     const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!Ctx) return;
     const ctx = (this.ctx = new Ctx());
     this.master = ctx.createGain();
-    this.master.gain.value = 0.9;
+    this.master.gain.value = 0.95;
     const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -16;
+    comp.ratio.value = 4;
     this.master.connect(comp).connect(ctx.destination);
 
-    // Fluorescent-light hum.
-    this.hum = ctx.createGain();
-    this.hum.gain.value = 0;
-    const lp = ctx.createBiquadFilter();
-    lp.type = "lowpass";
-    lp.frequency.value = 520;
-    for (const [f, type, g] of [[60, "sawtooth", 0.5], [120, "square", 0.25], [180, "sine", 0.3]] as const) {
-      const o = ctx.createOscillator();
-      o.type = type;
-      o.frequency.value = f;
-      const og = ctx.createGain();
-      og.gain.value = g;
-      o.connect(og).connect(lp);
-      o.start();
+    // Big empty hall: 3 s of decaying noise as the impulse response.
+    const len = Math.floor(ctx.sampleRate * 3);
+    const ir = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) {
+      const d = ir.getChannelData(c);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
     }
-    lp.connect(this.hum).connect(this.master);
+    this.verb = ctx.createConvolver();
+    this.verb.buffer = ir;
+    this.verbIn = ctx.createGain();
+    this.verbIn.gain.value = 0.55;
+    this.verbIn.connect(this.verb).connect(this.master);
 
-    // Camera static.
-    const len = ctx.sampleRate * 2;
-    this.noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
-    const d = this.noiseBuf.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    // Camera static (danger), synthesised.
+    const nlen = ctx.sampleRate * 2;
+    this.noiseBuf = ctx.createBuffer(1, nlen, ctx.sampleRate);
+    const nd = this.noiseBuf.getChannelData(0);
+    for (let i = 0; i < nlen; i++) nd[i] = Math.random() * 2 - 1;
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuf;
     src.loop = true;
@@ -54,21 +80,129 @@ export class Sound {
     this.noise.gain.value = 0;
     src.connect(bp).connect(this.noise).connect(this.master);
     src.start();
+
+    // Loops: start them all now (we're inside a tap, so the browser allows it), silent until needed.
+    for (const name of LOOPS) {
+      const el = new Audio(`/sfx/${name}.mp3`);
+      el.loop = true;
+      el.preload = "auto";
+      el.crossOrigin = "anonymous";
+      (el as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = false; // slowing down = pitch drops
+      const node = ctx.createMediaElementSource(el);
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+      let out: AudioNode = node.connect(gain);
+      if (pan) out = out.connect(pan);
+      out.connect(this.master);
+      if (name === "musicbox" || name === "drone" || name === "carnival") {
+        const send = ctx.createGain();
+        send.gain.value = name === "carnival" ? 0.35 : 0.5;
+        gain.connect(send).connect(this.verbIn);
+      }
+      el.play().catch(() => {});
+      this.loops.set(name, { el, gain, pan, target: 0 });
+    }
+
+    // One-shots: fetch + decode in the background.
+    for (const name of SHOTS) {
+      fetch(`/sfx/${name}.mp3`)
+        .then((r) => r.arrayBuffer())
+        .then((b) => ctx.decodeAudioData(b))
+        .then((buf) => this.bufs.set(name, buf))
+        .catch(() => {});
+    }
   }
 
   private get now() {
     return this.ctx ? this.ctx.currentTime : 0;
   }
 
+  /** Play a recorded effect. Returns false if it isn't loaded (caller can fall back to synth). */
+  private play(name: Shot, o: { vol?: number; rate?: number; pan?: number; verb?: number; delay?: number } = {}) {
+    const ctx = this.ctx;
+    const buf = this.bufs.get(name);
+    if (!ctx || !buf) return false;
+    const t0 = this.now + (o.delay ?? 0);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = o.rate ?? 1;
+    const g = ctx.createGain();
+    g.gain.value = o.vol ?? 0.8;
+    let out: AudioNode = src.connect(g);
+    if (o.pan !== undefined && ctx.createStereoPanner) {
+      const p = ctx.createStereoPanner();
+      p.pan.value = Math.max(-1, Math.min(1, o.pan));
+      out = out.connect(p);
+    }
+    out.connect(this.master);
+    if (o.verb) {
+      const s = ctx.createGain();
+      s.gain.value = o.verb;
+      out.connect(s).connect(this.verbIn);
+    }
+    src.start(t0);
+    return true;
+  }
+
+  private loop(name: LoopName, vol: number, ramp = 0.6) {
+    const l = this.loops.get(name);
+    if (!l || !this.ctx) return;
+    if (Math.abs(l.target - vol) < 0.002) return;
+    l.target = vol;
+    l.gain.gain.setTargetAtTime(vol, this.now, ramp / 3);
+    if (vol > 0 && l.el.paused) l.el.play().catch(() => {});
+  }
+
+  /**
+   * Called every frame: sets the music/ambience for the current moment.
+   * danger 0..1 = how close the nearest Party Guest is.
+   */
+  update(phase: Phase, danger: number) {
+    if (!this.ctx) return;
+    const carnival = this.loops.get("carnival");
+    if (phase !== this.phase) {
+      // a new phase: reset the warped carnival speed
+      if (carnival && (phase === "lights" || phase === "mapping")) carnival.el.playbackRate = 0.97;
+      this.phase = phase;
+      this.nextAmb = this.now + 6 + Math.random() * 6;
+    }
+    const dark = phase === "dark";
+    const over = phase === "won" || phase === "lost";
+    this.loop("hum", phase === "lights" || phase === "mapping" ? 0.22 : phase === "flicker" ? (Math.random() < 0.25 ? 0 : 0.22) : 0, 0.1);
+    this.loop("carnival", over ? 0 : phase === "mapping" ? 0.12 : phase === "lights" ? 0.3 : phase === "flicker" ? 0.32 : 0, 1.2);
+    this.loop("flicker", phase === "flicker" ? 0.35 : 0, 0.3);
+    this.loop("drone", dark ? 0.45 + danger * 0.25 : 0, 2);
+    // chase music swells as a guest closes in
+    this.loop("chase", dark && danger > 0.25 ? Math.min(0.75, (danger - 0.25) * 1.4) : 0, danger > 0.25 ? 0.8 : 2.5);
+    if (carnival && phase === "flicker") {
+      // the funfair music winds down like a dying record player
+      carnival.el.playbackRate = Math.max(0.55, carnival.el.playbackRate - 0.0012 - Math.random() * 0.001);
+    }
+    // music box fades out if no guest has been heard for a moment
+    if (this.now - this.boxSeen > 1.2) this.loop("musicbox", 0, 1.5);
+
+    // Night ambience: something giggles, whispers or runs past, somewhere around you.
+    if (dark && this.now > this.nextAmb) {
+      this.nextAmb = this.now + 9 + Math.random() * 14 - danger * 5;
+      const pick = (["giggle", "reversedlaugh", "whisper", "childwhisper", "footsteps", "giggle"] as const)[Math.floor(Math.random() * 6)];
+      this.play(pick, { vol: 0.28 + Math.random() * 0.2, pan: Math.random() * 2 - 1, verb: 0.9, rate: 0.9 + Math.random() * 0.15 });
+    }
+  }
+
+  /** Back-compat: the hum on its own (title/exit). */
   setHum(level: number) {
     if (!this.ctx) return;
-    this.hum.gain.setTargetAtTime(level * 0.07, this.now, 0.08);
+    this.loop("hum", level * 0.22, 0.1);
+    if (level === 0) for (const n of LOOPS) this.loop(n, 0, 0.3);
   }
 
   setStatic(level: number) {
     if (!this.ctx) return;
-    this.noise.gain.setTargetAtTime(level * 0.09, this.now, 0.1);
+    this.noise.gain.setTargetAtTime(level * 0.06, this.now, 0.1);
   }
+
+  // ------------------------------------------------------------------ synth fallbacks / tiny blips
 
   tone(freq: number, dur: number, opts: { type?: OscillatorType; vol?: number; delay?: number; to?: number; pan?: number; attack?: number } = {}) {
     const ctx = this.ctx;
@@ -113,54 +247,116 @@ export class Sound {
     src.stop(t0 + dur + 0.05);
   }
 
-  click() { this.tone(900, 0.04, { type: "square", vol: 0.05 }); }
-  coin(combo = 1) {
-    const up = Math.pow(2, (Math.min(combo, 5) - 1) / 12 * 2);
-    this.tone(988 * up, 0.08, { type: "square", vol: 0.07 });
-    this.tone(1319 * up, 0.25, { type: "square", vol: 0.07, delay: 0.07 });
+  /** Deep sub-bass hit under the big moments (phone speakers feel it more than hear it). */
+  private boom(vol = 0.6, delay = 0) {
+    this.tone(70, 1.4, { vol, to: 28, delay });
   }
-  battery() { this.tone(220, 0.5, { type: "sawtooth", vol: 0.08, to: 880 }); this.tone(1760, 0.2, { vol: 0.08, delay: 0.45 }); }
-  ticket() { [523, 659, 784, 1047, 1319].forEach((f, i) => this.tone(f, 0.7, { type: "triangle", vol: 0.12, delay: i * 0.09 })); }
-  unlock() { this.burst(0.08, { freq: 3000, type: "highpass", vol: 0.3 }); [392, 494, 587].forEach((f) => this.tone(f, 0.9, { type: "triangle", vol: 0.08, delay: 0.1 })); }
-  deny() { this.tone(110, 0.25, { type: "square", vol: 0.1 }); this.tone(104, 0.25, { type: "square", vol: 0.1, delay: 0.12 }); }
-  prize() { [784, 988, 1175, 1568].forEach((f, i) => this.tone(f, 0.18, { type: "square", vol: 0.05, delay: i * 0.06 })); }
-  ping() { this.tone(1500, 0.12, { vol: 0.025 }); }
+
+  // ------------------------------------------------------------------ effects
+
+  click() {
+    if (!this.play("click", { vol: 0.35 })) this.tone(900, 0.04, { type: "square", vol: 0.05 });
+  }
+  coin(combo = 1) {
+    const up = Math.pow(2, ((Math.min(combo, 5) - 1) / 12) * 2);
+    if (!this.play("coin", { vol: 0.55, rate: up })) {
+      this.tone(988 * up, 0.08, { type: "square", vol: 0.07 });
+      this.tone(1319 * up, 0.25, { type: "square", vol: 0.07, delay: 0.07 });
+    }
+  }
+  battery() {
+    if (!this.play("battery", { vol: 0.6 })) {
+      this.tone(220, 0.5, { type: "sawtooth", vol: 0.08, to: 880 });
+      this.tone(1760, 0.2, { vol: 0.08, delay: 0.45 });
+    }
+  }
+  ticket() {
+    if (!this.play("ticket", { vol: 0.75, verb: 0.4 })) [523, 659, 784, 1047, 1319].forEach((f, i) => this.tone(f, 0.7, { type: "triangle", vol: 0.12, delay: i * 0.09 }));
+  }
+  unlock() {
+    if (!this.play("unlock", { vol: 0.8, verb: 0.3 })) {
+      this.burst(0.08, { freq: 3000, type: "highpass", vol: 0.3 });
+      [392, 494, 587].forEach((f) => this.tone(f, 0.9, { type: "triangle", vol: 0.08, delay: 0.1 }));
+    }
+  }
+  deny() {
+    if (!this.play("deny", { vol: 0.45 })) {
+      this.tone(110, 0.25, { type: "square", vol: 0.1 });
+      this.tone(104, 0.25, { type: "square", vol: 0.1, delay: 0.12 });
+    }
+  }
+  prize() {
+    if (!this.play("ticket", { vol: 0.5, rate: 1.25 })) [784, 988, 1175, 1568].forEach((f, i) => this.tone(f, 0.18, { type: "square", vol: 0.05, delay: i * 0.06 }));
+  }
+  ping() {
+    this.tone(1500, 0.12, { vol: 0.02 });
+  }
   flicker() {
-    for (let i = 0; i < 5; i++) this.burst(0.05, { freq: 4000, type: "bandpass", vol: 0.25, delay: i * 0.13 + Math.random() * 0.05 });
-    this.tone(60, 0.6, { type: "sawtooth", vol: 0.1, to: 30 });
+    for (let i = 0; i < 4; i++) if (!this.play("zap", { vol: 0.35, delay: i * 0.15 + Math.random() * 0.06, rate: 0.8 + Math.random() * 0.4 })) break;
+    if (!this.play("dissonant", { vol: 0.55, verb: 0.5 })) this.tone(60, 0.6, { type: "sawtooth", vol: 0.1, to: 30 });
   }
   blackout() {
     this.setHum(0);
-    this.tone(80, 1.6, { vol: 0.6, to: 25 });
-    this.burst(1.2, { freq: 200, vol: 0.7 });
-    this.tone(1800, 2.5, { vol: 0.03, to: 200, delay: 0.1 });
+    const ok = this.play("blackout", { vol: 0.9, verb: 0.4 });
+    this.boom(0.7);
+    this.play("strings", { vol: 0.7, verb: 0.6, delay: 0.35 });
+    if (!ok) {
+      this.burst(1.2, { freq: 200, vol: 0.7 });
+      this.tone(1800, 2.5, { vol: 0.03, to: 200, delay: 0.1 });
+    }
   }
   lightsOn() {
-    this.burst(0.15, { freq: 300, vol: 0.5 });
-    for (let i = 0; i < 3; i++) this.burst(0.04, { freq: 5000, type: "bandpass", vol: 0.25, delay: 0.2 + i * 0.1 });
+    if (!this.play("lightson", { vol: 0.6, verb: 0.3 })) {
+      this.burst(0.15, { freq: 300, vol: 0.5 });
+      for (let i = 0; i < 3; i++) this.burst(0.04, { freq: 5000, type: "bandpass", vol: 0.25, delay: 0.2 + i * 0.1 });
+    }
   }
   heartbeat(vol = 0.5) {
-    this.tone(55, 0.18, { vol, to: 40 });
-    this.tone(50, 0.2, { vol: vol * 0.7, to: 35, delay: 0.22 });
+    if (!this.play("heartbeat", { vol: Math.min(1, vol * 1.4) })) {
+      this.tone(55, 0.18, { vol, to: 40 });
+      this.tone(50, 0.2, { vol: vol * 0.7, to: 35, delay: 0.22 });
+    }
   }
-  /** Party horn + kazoo glissando — the "jump scare". */
+  /** Caught: the jump scare. */
   caught() {
-    this.tone(300, 0.7, { type: "sawtooth", vol: 0.25, to: 620 });
-    this.tone(305, 0.7, { type: "sawtooth", vol: 0.2, to: 640 });
-    this.burst(0.6, { freq: 1200, type: "bandpass", vol: 0.5 });
-    this.tone(90, 1.2, { type: "square", vol: 0.25, to: 40, delay: 0.2 });
+    const ok = this.play("jumpscare", { vol: 1 });
+    this.play("growl", { vol: 0.8, rate: 0.85, verb: 0.5, delay: 0.05 });
+    this.boom(0.8);
+    // a warped party horn, because it's a party =)
+    this.tone(300, 0.7, { type: "sawtooth", vol: 0.12, to: 620, delay: 0.1 });
+    this.tone(305, 0.7, { type: "sawtooth", vol: 0.1, to: 640, delay: 0.1 });
+    if (!ok) this.burst(0.6, { freq: 1200, type: "bandpass", vol: 0.5 });
   }
+  /** A Party Guest bursts under the flashlight. */
   pop() {
-    this.burst(0.18, { freq: 1500, type: "highpass", vol: 0.8 });
-    this.tone(900, 0.15, { type: "triangle", vol: 0.2, to: 150 });
-    [1047, 1319, 1568].forEach((f, i) => this.tone(f, 0.15, { type: "square", vol: 0.04, delay: 0.15 + i * 0.05 }));
+    if (!this.play("pop", { vol: 0.9, verb: 0.3 })) this.burst(0.18, { freq: 1500, type: "highpass", vol: 0.8 });
+    this.play("reversedlaugh", { vol: 0.4, rate: 1.3, verb: 0.8, delay: 0.15 });
   }
-  popper() { this.burst(0.12, { freq: 2500, type: "highpass", vol: 0.6 }); this.tone(600, 0.3, { type: "square", vol: 0.06, to: 1500, delay: 0.05 }); }
-  win() { [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => this.tone(f, 0.35, { type: "triangle", vol: 0.12, delay: i * 0.14 })); }
+  popper() {
+    if (!this.play("popper", { vol: 0.8 })) {
+      this.burst(0.12, { freq: 2500, type: "highpass", vol: 0.6 });
+      this.tone(600, 0.3, { type: "square", vol: 0.06, to: 1500, delay: 0.05 });
+    }
+  }
+  win() {
+    for (const n of LOOPS) this.loop(n, 0, 0.5);
+    if (!this.play("win", { vol: 0.8, verb: 0.3 })) [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => this.tone(f, 0.35, { type: "triangle", vol: 0.12, delay: i * 0.14 }));
+  }
+  /** A guest has noticed you. */
+  growl(pan = 0) {
+    this.play("growl", { vol: 0.55, pan, verb: 0.6, rate: 0.9 + Math.random() * 0.2 });
+  }
 
-  /** One note of the guests' music box, panned toward where the guest is. */
+  /** The guests' music box, coming from where the nearest guest is. Call it repeatedly while one is near. */
   musicBox(pan: number, vol: number) {
-    // A wonky "happy birthday"-ish minor melody.
+    const l = this.loops.get("musicbox");
+    if (l && this.ctx && l.el.readyState >= 2) {
+      this.boxSeen = this.now;
+      this.loop("musicbox", Math.min(0.9, vol * 1.5), 0.4);
+      l.pan?.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), this.now, 0.15);
+      return;
+    }
+    // fallback: synthesised notes
     const mel = [659, 659, 740, 659, 880, 831, 0, 659, 659, 740, 659, 988, 880, 0];
     const f = mel[this.note++ % mel.length];
     if (!f) return;
