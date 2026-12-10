@@ -12,6 +12,7 @@ export const metadata: Metadata = {
   title: "AFTERHOURS — Level Fun",
   description: "A walk-around survival game for two phones. Collect coins, find the golden tickets, and don't let the guests catch you when the lights go out.",
   appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "AFTERHOURS" },
+  icons: { icon: "/icon-192.png", apple: "/apple-icon.png" },
 };
 
 export const viewport: Viewport = {
