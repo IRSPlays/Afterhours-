@@ -6,7 +6,7 @@ import { PACES, type MoveMode, type PaceKey } from "@/lib/config";
 import { useWakeLock } from "@/lib/wakelock";
 import { perf, setLow, setRes, type Res } from "@/lib/perf";
 import { iceServers } from "@/lib/net";
-import type { Sensors } from "@/lib/sensors";
+import type { BackCamera, Lens, Sensors } from "@/lib/sensors";
 import { Session } from "@/lib/session";
 import { cleanName, defaultMapName, deleteMap, listMaps, renameMap, type SavedMap } from "@/lib/maps";
 
@@ -55,6 +55,102 @@ function Seg<T extends string | number>({ value, options, onChange, disabled }: 
           {l}
         </button>
       ))}
+    </div>
+  );
+}
+
+const LENS_NAME: Record<Lens, string> = { wide: "WIDE", normal: "NORMAL", tele: "TELEPHOTO" };
+
+/**
+ * Which back camera to film with, and what kind of lens it is. Phones with several back cameras
+ * sometimes open the ultra-wide by default; the lens type also sets the field of view the 3D models
+ * are drawn with, so they line up with the picture.
+ */
+function CameraPicker({ sensors, sound }: { sensors: Sensors; sound: Sound }) {
+  const [cams, setCams] = useState<BackCamera[]>([]);
+  const [sel, setSel] = useState<string | null>(sensors.camId);
+  const [lens, setLensState] = useState<Lens>("normal");
+  const [live, setLive] = useState(false);
+  const pv = useRef<HTMLVideoElement>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const show = useCallback(
+    async (c: BackCamera) => {
+      if (!pv.current) return;
+      if (timer.current) clearTimeout(timer.current);
+      setLive(await sensors.preview(c.id, pv.current));
+      // only a short look: a running camera makes slow phones lag in the lobby
+      timer.current = setTimeout(() => {
+        if (pv.current) sensors.stopPreview(pv.current);
+        setLive(false);
+      }, 6000);
+    },
+    [sensors],
+  );
+
+  useEffect(() => {
+    (async () => {
+      await sensors.pickDefaultCamera();
+      const list = await sensors.backCameras();
+      setCams(list);
+      const cur = list.find((c) => c.id === sensors.camId) ?? list[0];
+      if (cur) {
+        setSel(cur.id);
+        setLensState(sensors.lensFor(cur.id, cur.label));
+      }
+    })();
+    const v = pv.current;
+    return () => {
+      if (timer.current) clearTimeout(timer.current);
+      if (v) sensors.stopPreview(v);
+    };
+  }, [sensors]);
+
+  const pick = (c: BackCamera) => {
+    sound.click();
+    sensors.setCamera(c.id, c.label);
+    setSel(c.id);
+    setLensState(sensors.lensFor(c.id, c.label));
+    show(c);
+  };
+  const cur = cams.find((c) => c.id === sel);
+
+  return (
+    <div className="field cam-pick">
+      <label>CAMERA · PICK THE ONE THAT LOOKS LIKE YOUR EYES SEE</label>
+      <div className="cam-row">
+        <div className={`cam-pv ${live ? "on" : ""}`}>
+          <video ref={pv} playsInline muted />
+          {!live && <span>TAP A CAMERA TO PREVIEW</span>}
+        </div>
+        <div className="cam-list">
+          {cams.length === 0 && <p className="tiny">ALLOW THE CAMERA FIRST</p>}
+          {cams.map((c, i) => (
+            <button key={c.id} className={c.id === sel ? "on" : ""} onClick={() => pick(c)}>
+              CAM {i + 1}
+              <small>{LENS_NAME[sensors.lensFor(c.id, c.label)]}</small>
+            </button>
+          ))}
+        </div>
+      </div>
+      {cur && (
+        <>
+          <label>THIS CAMERA IS</label>
+          <Seg
+            value={lens}
+            options={[["wide", "WIDE"], ["normal", "NORMAL"], ["tele", "TELEPHOTO"]]}
+            onChange={(v) => {
+              sound.click();
+              sensors.setLens(cur.id, v);
+              setLensState(v);
+            }}
+          />
+          <p className="tiny">
+            WIDE fits more in but bends the edges · NORMAL is the main camera (best) · TELEPHOTO is zoomed in. This also makes the
+            monsters the right size on screen.
+          </p>
+        </>
+      )}
     </div>
   );
 }
@@ -339,6 +435,7 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
             ) : (
               <>
                 <Checks sensors={sensors} needGps={false} needSteps={move === "steps"} />
+                <CameraPicker sensors={sensors} sound={sound} />
                 <div className="field">
                   <label>GRAPHICS · PICK LOW IF THIS PHONE LAGS</label>
                   <Seg

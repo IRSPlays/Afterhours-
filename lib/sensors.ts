@@ -17,7 +17,46 @@ function compassFromEuler(alpha: number, beta: number, gamma: number) {
   return (h * 180) / Math.PI;
 }
 
+/** Which kind of lens a camera has: sets the field of view the 3D models are drawn with. */
+export type Lens = "wide" | "normal" | "tele";
+/** Half the field of view across the picture's long side, degrees (typical phone lenses). */
+export const LENS_HALF: Record<Lens, number> = { wide: 52, normal: 34, tele: 15 };
+
+export interface BackCamera {
+  id: string;
+  label: string;
+}
+
+function load<T>(k: string, fb: T): T {
+  try {
+    const v = localStorage.getItem(k);
+    return v ? (JSON.parse(v) as T) : fb;
+  } catch {
+    return fb;
+  }
+}
+function save(k: string, v: unknown) {
+  try {
+    localStorage.setItem(k, JSON.stringify(v));
+  } catch {
+    /* storage blocked */
+  }
+}
+
+/** Guess the lens from the browser's camera name (only some phones say). */
+export function guessLens(label: string): Lens {
+  const l = label.toLowerCase();
+  if (/ultra|wide/.test(l)) return "wide";
+  if (/tele|zoom|periscope/.test(l)) return "tele";
+  return "normal";
+}
+
 export class Sensors {
+  /** the chosen back camera (null = let the browser pick) and what lens each camera is */
+  camId: string | null = load<string | null>("ah-cam", null);
+  private lensOf: Record<string, Lens> = load<Record<string, Lens>>("ah-lens", {});
+  /** label of the camera in use (for the lens guess) */
+  private camLabel = "";
   stream: MediaStream | null = null;
   track: MediaStreamTrack | null = null;
   torchSupported = false;
@@ -164,13 +203,21 @@ export class Sensors {
       return true;
     }
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({
-        // The picture is only a backdrop: LOW asks for a small, 24 fps feed, which the camera
-        // and the GPU handle far more cheaply. Never more than 30 fps (some phones default to 60).
-        video: { facingMode: { ideal: "environment" }, ...this.camSize() },
-        audio: false,
-      });
+      // The picture is only a backdrop: LOW asks for a small, 24 fps feed, which the camera
+      // and the GPU handle far more cheaply. Never more than 30 fps (some phones default to 60).
+      const ask = (id: string | null) =>
+        navigator.mediaDevices.getUserMedia({
+          video: { ...(id ? { deviceId: { exact: id } } : { facingMode: { ideal: "environment" } }), ...this.camSize() },
+          audio: false,
+        });
+      try {
+        this.stream = await ask(this.camId);
+      } catch (e) {
+        if (!this.camId) throw e;
+        this.stream = await ask(null); // the chosen camera is gone (new phone, browser reset): any back camera
+      }
       this.track = this.stream.getVideoTracks()[0];
+      this.camLabel = this.track.label;
       const caps = (this.track.getCapabilities?.() ?? {}) as MediaTrackCapabilities & { torch?: boolean };
       this.torchSupported = !!caps.torch;
       video.srcObject = this.stream;
@@ -307,6 +354,68 @@ export class Sensors {
   /** Apply a new resolution choice to the running camera (no restart needed). */
   applyRes() {
     this.track?.applyConstraints(this.camSize()).catch(() => {});
+  }
+
+  /** The back cameras this phone lets the browser use (names only show once the camera is allowed). */
+  async backCameras(): Promise<BackCamera[]> {
+    try {
+      const all = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput" && d.deviceId);
+      const back = all.filter((d) => !/front|user|face ?time|selfie/i.test(d.label));
+      return (back.length ? back : all).map((d) => ({ id: d.deviceId, label: d.label }));
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * First time only: pick the phone's main back camera. Chrome on Android names cameras "camera2 N,
+   * facing back" and the main one is almost always number 0; left to itself the browser sometimes
+   * opens the ultra-wide instead.
+   */
+  async pickDefaultCamera() {
+    if (this.camId) return;
+    const cams = await this.backCameras();
+    const main = cams.find((c) => /camera2 0\b/.test(c.label)) ?? cams.find((c) => /back|rear|environment/i.test(c.label));
+    if (main) this.setCamera(main.id);
+  }
+
+  setCamera(id: string | null, label?: string) {
+    this.camId = id;
+    if (label) this.camLabel = label;
+    save("ah-cam", id);
+  }
+
+  /** The lens of the camera in use: what the player said, else a guess from its name. */
+  get lens(): Lens {
+    return (this.camId && this.lensOf[this.camId]) || guessLens(this.camLabel);
+  }
+
+  lensFor(id: string, label: string): Lens {
+    return this.lensOf[id] ?? guessLens(label);
+  }
+
+  setLens(id: string, lens: Lens) {
+    this.lensOf[id] = lens;
+    save("ah-lens", this.lensOf);
+  }
+
+  /** A short live picture from one camera (lobby preview), low resolution. Stop it with stopPreview. */
+  async preview(id: string, video: HTMLVideoElement) {
+    this.stopPreview(video);
+    try {
+      const st = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: id }, width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { max: 15 } }, audio: false });
+      video.srcObject = st;
+      await video.play().catch(() => {});
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  stopPreview(video: HTMLVideoElement) {
+    const st = video.srcObject as MediaStream | null;
+    st?.getTracks().forEach((t) => t.stop());
+    video.srcObject = null;
   }
 
   /** Turn the camera off but remember it's allowed (the lobby doesn't show it, so it shouldn't run). */

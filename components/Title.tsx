@@ -1,10 +1,42 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { install, isIOS, offline } from "@/lib/offline";
 import { drawGuest } from "@/lib/render";
 import { perf } from "@/lib/perf";
 import type { LobbyMode } from "./Lobby";
 import type { TitleScene } from "@/lib/title3d";
+
+/** A taped tag on the title screen: put the game on the home screen, and whether it works offline. */
+function InstallTag() {
+  const [, force] = useState(0);
+  const [ios, setIos] = useState(false);
+  useEffect(() => {
+    setIos(isIOS());
+    offline.onChange = () => force((n) => n + 1);
+    force((n) => n + 1);
+    return () => {
+      offline.onChange = () => {};
+    };
+  }, []);
+  const ready = offline.kept > 0;
+  if (offline.installed && !ready) return null;
+  return (
+    <div className="install-tag">
+      {!offline.installed && offline.installEvent && (
+        <button onClick={() => install()}>
+          ADD TO HOME SCREEN <small>WORKS LIKE AN APP</small>
+        </button>
+      )}
+      {!offline.installed && !offline.installEvent && ios && (
+        <p>
+          ADD TO HOME SCREEN: tap <b>Share</b>, then <b>Add to Home Screen</b>
+        </p>
+      )}
+      {ready && <p className="ok">✓ SAVED FOR OFFLINE · PLAY ALONE WORKS WITHOUT INTERNET</p>}
+    </div>
+  );
+}
 
 /** The Party Pooper slowly leans into frame at the edge of the title screen, then slips away.
  *  3D when WebGL is there; the old 2D drawing otherwise (or until three.js has loaded). */
@@ -73,6 +105,7 @@ export default function Title(props: { name: string; setName: (s: string) => voi
     <>
       <div className="wallpaper" />
       <PeekingGuest />
+      <InstallTag />
       <main className="screen home">
         <div className="kicker">
           <span className="dot">●</span> REC · TAPE 07 · FOUND FOOTAGE

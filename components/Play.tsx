@@ -8,7 +8,7 @@ import { PathFilter } from "@/lib/pdr";
 import { burstConfetti, drawBackdrop, drawRadar, drawWorld, floatText, project, shownPos, type Fonts, type Particle, type View } from "@/lib/render";
 import { basisProjector, gyroBasis, headingBasis } from "@/lib/camera";
 import type { World3D } from "@/lib/world3d";
-import type { Sensors } from "@/lib/sensors";
+import { LENS_HALF, type Sensors } from "@/lib/sensors";
 import type { Session } from "@/lib/session";
 import { availableAction, MAX_CRUMBS, MIN_CRUMBS } from "@/lib/sim";
 import type { GameEvent, GameState, Phase } from "@/lib/types";
@@ -20,9 +20,10 @@ import { perf, RES_K, setLow, setRes, type Res } from "@/lib/perf";
 import { useWakeLock } from "@/lib/wakelock";
 
 /** Visible horizontal FOV of a camera feed shown with object-fit: cover. */
-function coverFov(v: HTMLVideoElement | null, w: number, h: number) {
+function coverFov(v: HTMLVideoElement | null, w: number, h: number, half = 34) {
   if (!v || !v.videoWidth) return 0;
-  const tanLong = Math.tan((34 * Math.PI) / 180); // typical main camera: ~68° across the long side
+  // half the lens's field of view across the long side: main camera ~68°, ultra-wide ~104°, telephoto ~30°
+  const tanLong = Math.tan((half * Math.PI) / 180);
   const long = Math.max(v.videoWidth, v.videoHeight);
   const tanW = tanLong * (v.videoWidth / long);
   const scale = Math.max(w / v.videoWidth, h / v.videoHeight);
@@ -716,8 +717,8 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       if (ctx) {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         if (jump.current && now - jump.current.at > 1.7) jump.current = null;
-        const fov = coverFov(video.current, w, h);
-        const hf = fov > 20 && fov < 120 ? fov * fovZoom.current : 0;
+        const fov = coverFov(video.current, w, h, LENS_HALF[sensors.lens]);
+        const hf = fov > 10 && fov < 150 ? fov * fovZoom.current : 0;
         const eu = projYaw !== null && sensors.stream ? sensors.eulerDelayed() : null;
         const W3 = xrOn ? null : world3d.current;
         const basis = xrOn

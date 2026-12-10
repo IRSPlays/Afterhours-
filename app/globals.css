@@ -976,3 +976,26 @@ canvas.gl { display: none; }
 .panel .btn.rewalk { font-size: 20px; padding: 8px 12px; min-height: 0; }
 .panel .mapedit input + label { margin-top: 4px; }
 .calib-map { font-family: var(--type); font-size: 13px; color: #2a1d10; background: rgba(255,214,120,0.5); padding: 6px 8px; border: 1.5px dashed #2a1d10; }
+
+/* ---- camera picker (lobby) ---- */
+.cam-row { display: grid; grid-template-columns: 42% 1fr; gap: 10px; align-items: stretch; }
+.cam-pv { position: relative; aspect-ratio: 3 / 4; background: #14110c; border: 2px solid #2a1d10; overflow: hidden; rotate: -1deg; box-shadow: 2px 3px 0 rgba(0,0,0,0.25); }
+.cam-pv video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cam-pv span { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 8px; font-family: var(--type); font-size: 11px; color: #ffb547; }
+.cam-list { display: grid; gap: 6px; align-content: start; }
+.cam-list button { display: grid; text-align: left; padding: 8px 10px; border: 2px solid #2a1d10; background: rgba(255,250,230,0.35); font-family: var(--display); font-size: 22px; letter-spacing: 0.04em; color: #2a1d10; position: relative; cursor: pointer; }
+.cam-list button small { font-family: var(--type); font-size: 11px; letter-spacing: 0; color: #5a4330; }
+.cam-list button.on { background: rgba(255,214,120,0.55); }
+.cam-list button.on::after { content: ""; position: absolute; inset: -4px -3px; border: 2.5px solid #a3200e; border-radius: 46% 52% 44% 50% / 60% 50% 56% 48%; rotate: -1deg; pointer-events: none; }
+.cam-pick > label + .seg { margin-top: 0; }
+
+/* ---- home screen install / offline tag (title) ---- */
+.install-tag { position: fixed; top: 48vh; right: 10px; z-index: 6; max-width: 56vw; display: grid; gap: 6px; rotate: 2deg; justify-items: end; }
+.install-tag button, .install-tag p {
+  margin: 0; text-align: left; padding: 7px 10px 6px; border: 0; cursor: pointer;
+  background: #efe6cc url(/tex/paper.jpg) center/cover; color: #2a1d10; font-family: var(--type); font-size: 12px; line-height: 1.35;
+  box-shadow: 1px 2px 0 rgba(0,0,0,0.35), 0 6px 14px rgba(0,0,0,0.35);
+}
+.install-tag button { font-family: var(--display); font-size: 20px; letter-spacing: 0.05em; display: grid; }
+.install-tag button small { font-family: var(--type); font-size: 10px; letter-spacing: 0; color: #a3200e; }
+.install-tag .ok { color: #1d5a2a; font-size: 10px; rotate: 1.5deg; }

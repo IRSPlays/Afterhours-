@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Sound } from "@/lib/audio";
 import { initPerf } from "@/lib/perf";
+import { initOffline } from "@/lib/offline";
 import { Sensors } from "@/lib/sensors";
 import type { Session } from "@/lib/session";
 import HowTo from "./HowTo";
@@ -24,6 +25,7 @@ export default function App() {
 
   useEffect(() => {
     initPerf();
+    initOffline();
     try {
       setName(localStorage.getItem("ah-name") || "");
     } catch {
