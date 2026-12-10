@@ -223,9 +223,28 @@ export interface PooperKit {
   hats: Map<string, THREE.Material>;
   ties: Map<string, THREE.Material>;
   limp: Map<string, THREE.Material>;
+  /** Shapes shared by every Pooper (they only differ in colour): a new one costs no new geometry. */
+  geos: Map<string, THREE.BufferGeometry>;
+  low: boolean;
 }
 
 let kit: PooperKit | null = null;
+
+/** Throw the shared kit away (graphics quality changed): the next Pooper builds a new one. */
+export function resetPooperKit() {
+  if (!kit) return;
+  for (const g of kit.geos.values()) g.dispose();
+  kit.balloon.dispose();
+  for (const m of Object.values(kit.mats)) m.dispose();
+  for (const map of [kit.hats, kit.ties, kit.limp]) for (const m of map.values()) m.dispose();
+  kit = null;
+}
+
+function shared(K: PooperKit, key: string, make: () => THREE.BufferGeometry) {
+  let g = K.geos.get(key);
+  if (!g) K.geos.set(key, (g = make()));
+  return g;
+}
 
 function balloonGeometry(segments: number) {
   // profile from the knot (y = 0) to the crown (y ≈ 0.56)
@@ -254,7 +273,8 @@ function balloonGeometry(segments: number) {
 }
 
 export function pooperKit(low: boolean): PooperKit {
-  if (kit) return kit;
+  if (kit && kit.low === low) return kit;
+  resetPooperKit();
   const face = faceTextures();
   const head = low
     ? new THREE.MeshStandardMaterial({ map: face.map, roughness: 0.38, emissiveMap: face.glow, emissive: new THREE.Color("#fff6dc"), emissiveIntensity: 0 })
@@ -279,6 +299,8 @@ export function pooperKit(low: boolean): PooperKit {
     hats: new Map(),
     ties: new Map(),
     limp: new Map(),
+    geos: new Map(),
+    low,
   };
   return kit;
 }
@@ -291,9 +313,8 @@ function cached(map: Map<string, THREE.Material>, key: string, make: () => THREE
 
 // ------------------------------------------------------------------ the rig
 
-function capsule(r: number, len: number, mat: THREE.Material, seg: number) {
-  const g = new THREE.CapsuleGeometry(r, len, 3, seg);
-  g.translate(0, -len / 2, 0); // hangs down from its joint
+function capsule(K: PooperKit, r: number, len: number, mat: THREE.Material, seg: number) {
+  const g = shared(K, `cap${r},${len},${seg}`, () => new THREE.CapsuleGeometry(r, len, 3, seg).translate(0, -len / 2, 0)); // hangs down from its joint
   const m = new THREE.Mesh(g, mat);
   m.castShadow = true;
   return m;
@@ -356,11 +377,11 @@ export class Pooper {
     for (const sgn of [-1, 1]) {
       const hip = new THREE.Group();
       hip.position.set(sgn * 0.085, 1.13, 0);
-      add(hip, capsule(0.045, 0.56, M.suit, seg));
+      add(hip, capsule(K, 0.045, 0.56, M.suit, seg));
       const knee = new THREE.Group();
       knee.position.y = -0.58;
-      add(knee, capsule(0.038, 0.5, M.suit, seg));
-      const shoe = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.13, 3, seg), M.shoe);
+      add(knee, capsule(K, 0.038, 0.5, M.suit, seg));
+      const shoe = new THREE.Mesh(shared(K, `shoe${seg}`, () => new THREE.CapsuleGeometry(0.045, 0.13, 3, seg)), M.shoe);
       shoe.rotation.x = Math.PI / 2;
       shoe.position.set(0, -0.52, 0.06);
       shoe.scale.set(1, 1, 0.6);
@@ -377,11 +398,10 @@ export class Pooper {
     const tp = [
       [0.12, 0], [0.135, 0.08], [0.13, 0.3], [0.15, 0.52], [0.165, 0.62], [0.12, 0.7], [0.05, 0.74], [0.001, 0.745],
     ].map(([x, y]) => new THREE.Vector2(x, y));
-    const torsoGeo = new THREE.LatheGeometry(new THREE.SplineCurve(tp).getPoints(20), low ? 12 : 20);
-    torsoGeo.scale(1, 1, 0.58);
+    const torsoGeo = shared(K, "torso", () => new THREE.LatheGeometry(new THREE.SplineCurve(tp).getPoints(20), low ? 12 : 20).scale(1, 1, 0.58));
     add(this.torso, new THREE.Mesh(torsoGeo, M.suit));
     // dingy shirt front + crooked bow tie
-    const shirt = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.32, 3, 1), M.shirt);
+    const shirt = new THREE.Mesh(shared(K, "shirt", () => new THREE.ConeGeometry(0.06, 0.32, 3, 1)), M.shirt);
     shirt.rotation.z = Math.PI;
     shirt.scale.set(1, 1, 0.25);
     shirt.position.set(0, 0.55, 0.072);
@@ -389,7 +409,7 @@ export class Pooper {
     const tieMat = cached(K.ties, tint, () => new THREE.MeshStandardMaterial({ color: tint, roughness: 0.55 }));
     const tie = new THREE.Group();
     for (const sgn of [-1, 1]) {
-      const wing = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.07, 4), tieMat);
+      const wing = new THREE.Mesh(shared(K, "wing", () => new THREE.ConeGeometry(0.035, 0.07, 4)), tieMat);
       wing.rotation.z = (sgn * Math.PI) / 2;
       wing.position.x = sgn * 0.033;
       add(tie, wing);
@@ -400,10 +420,13 @@ export class Pooper {
     // limp streamers hanging off the shoulders
     const sm = [K.mats.blower, tieMat];
     for (let i = 0; i < 3; i++) {
-      const st = new THREE.Mesh(new THREE.PlaneGeometry(0.018, 0.3, 1, 6), sm[i % 2]);
-      const p = st.geometry.attributes.position as THREE.BufferAttribute;
-      for (let k = 0; k < p.count; k++) p.setZ(k, Math.sin(p.getY(k) * 18 + i) * 0.015);
-      st.geometry.translate(0, -0.15, 0);
+      const stG = shared(K, `streamer${i}`, () => {
+        const g = new THREE.PlaneGeometry(0.018, 0.3, 1, 6);
+        const p = g.attributes.position as THREE.BufferAttribute;
+        for (let k = 0; k < p.count; k++) p.setZ(k, Math.sin(p.getY(k) * 18 + i) * 0.015);
+        return g.translate(0, -0.15, 0);
+      });
+      const st = new THREE.Mesh(stG, sm[i % 2]);
       st.position.set((i === 2 ? 1 : -1) * (0.11 + i * 0.01), 0.66, 0.05);
       st.rotation.z = (i - 1) * 0.08;
       add(this.torso, st);
@@ -413,20 +436,20 @@ export class Pooper {
     for (const sgn of [-1, 1]) {
       const sh = new THREE.Group();
       sh.position.set(sgn * 0.16, 0.66, 0);
-      add(sh, capsule(0.034, 0.48, M.suit, seg));
+      add(sh, capsule(K, 0.034, 0.48, M.suit, seg));
       const el = new THREE.Group();
       el.position.y = -0.5;
-      add(el, capsule(0.028, 0.46, M.suit, seg));
+      add(el, capsule(K, 0.028, 0.46, M.suit, seg));
       const hand = new THREE.Group();
       hand.position.y = -0.49;
-      const palm = new THREE.Mesh(new THREE.SphereGeometry(0.04, seg, seg), M.glove);
+      const palm = new THREE.Mesh(shared(K, `palm${seg}`, () => new THREE.SphereGeometry(0.04, seg, seg)), M.glove);
       palm.scale.set(0.85, 1.2, 0.5);
       add(hand, palm);
       for (let f = 0; f < 4; f++) {
         const fg = new THREE.Group();
         fg.position.set((f - 1.5) * 0.017, -0.035, 0);
         fg.rotation.z = (f - 1.5) * 0.09;
-        add(fg, capsule(0.0075, f === 1 || f === 2 ? 0.14 : 0.115, M.glove, 5));
+        add(fg, capsule(K, 0.0075, f === 1 || f === 2 ? 0.14 : 0.115, M.glove, 5));
         hand.add(fg);
         this.fingers[sgn < 0 ? 0 : 1].push(fg);
       }
@@ -439,10 +462,10 @@ export class Pooper {
     }
     // a limp, half-deflated balloon tied to the right wrist
     const limpMat = cached(K.limp, tint, () => new THREE.MeshStandardMaterial({ color: tint, roughness: 0.35, transparent: true, opacity: 0.92 }));
-    const str = new THREE.Mesh(new THREE.CylinderGeometry(0.002, 0.002, 0.55, 3), M.string);
+    const str = new THREE.Mesh(shared(K, "string", () => new THREE.CylinderGeometry(0.002, 0.002, 0.55, 3)), M.string);
     str.position.y = 0.275;
     this.limp.add(str);
-    const lb = new THREE.Mesh(new THREE.SphereGeometry(0.08, seg, seg), limpMat);
+    const lb = new THREE.Mesh(shared(K, `limp${seg}`, () => new THREE.SphereGeometry(0.08, seg, seg)), limpMat);
     lb.scale.set(0.9, 1.1, 0.55);
     lb.position.y = 0.6;
     add(this.limp, lb);
@@ -453,30 +476,34 @@ export class Pooper {
     // neck + head
     this.neck.position.y = 0.73;
     this.torso.add(this.neck);
-    add(this.neck, new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.03, 0.14, seg), M.shirt)).position.y = 0.07;
+    add(this.neck, new THREE.Mesh(shared(K, `neck${seg}`, () => new THREE.CylinderGeometry(0.022, 0.03, 0.14, seg)), M.shirt)).position.y = 0.07;
     this.head.position.y = 0.13;
     this.neck.add(this.head);
     this.balloon = add(this.head, new THREE.Mesh(K.balloon, M.head));
     // crushed party hat, jammed on crooked
     const hatMat = cached(K.hats, tint, () => new THREE.MeshStandardMaterial({ map: stripes("#ddd3b6", tint, 5), roughness: 0.75, side: THREE.DoubleSide }));
-    const hat = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.24, low ? 10 : 16, 1, true), hatMat);
-    const hp = hat.geometry.attributes.position as THREE.BufferAttribute;
-    for (let k = 0; k < hp.count; k++) if (hp.getY(k) > 0.05) hp.setX(k, hp.getX(k) + (hp.getY(k) - 0.05) * 0.35); // bent tip
-    hat.geometry.computeVertexNormals();
+    const hatG = shared(K, "hat", () => {
+      const g = new THREE.ConeGeometry(0.085, 0.24, low ? 10 : 16, 1, true);
+      const hp = g.attributes.position as THREE.BufferAttribute;
+      for (let k = 0; k < hp.count; k++) if (hp.getY(k) > 0.05) hp.setX(k, hp.getX(k) + (hp.getY(k) - 0.05) * 0.35); // bent tip
+      g.computeVertexNormals();
+      return g;
+    });
+    const hat = new THREE.Mesh(hatG, hatMat);
     hat.position.set(-0.07, 0.6, -0.02);
     hat.rotation.z = 0.5;
     hat.rotation.x = -0.12;
     add(this.head, hat);
-    const pom = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 6), tieMat);
+    const pom = new THREE.Mesh(shared(K, "pom", () => new THREE.SphereGeometry(0.022, 6, 6)), tieMat);
     pom.position.set(-0.07 + 0.06, 0.6 + 0.12, -0.02);
     add(this.head, pom);
     // party blower in the mouth: a striped paper tube that unrolls toward you
     this.blower.position.set(0, 0.18, 0.15);
-    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, 0.34, 8, 1, true), M.blower);
+    const tube = new THREE.Mesh(shared(K, "tube", () => new THREE.CylinderGeometry(0.014, 0.018, 0.34, 8, 1, true)), M.blower);
     tube.rotation.x = Math.PI / 2;
     tube.position.z = 0.17;
     add(this.blower, tube);
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.06, 6), tieMat);
+    const tip = new THREE.Mesh(shared(K, "tip", () => new THREE.ConeGeometry(0.03, 0.06, 6)), tieMat);
     tip.rotation.x = Math.PI / 2;
     tip.position.z = 0.36;
     add(this.blower, tip);
@@ -561,9 +588,8 @@ export class Pooper {
     this.limp.rotation.x = Math.sin(t * 0.8 + this.seed) * 0.15;
   }
 
+  /** Take it out of the scene. Its shapes and materials belong to the shared kit, so nothing is freed here. */
   dispose() {
     this.root.removeFromParent();
-    const shared = kit?.balloon;
-    for (const m of this.meshes) if (m.geometry !== shared) m.geometry.dispose();
   }
 }

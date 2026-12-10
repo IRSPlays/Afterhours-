@@ -278,10 +278,10 @@ input { font: inherit; }
 
 .play { position: fixed; inset: 0; overflow: hidden; background: #000; }
 .play video, .play canvas.bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.play video {
-  transition: filter 2.4s cubic-bezier(0.2, 0.8, 0.2, 1);
-  filter: sepia(0.35) saturate(1.15) contrast(1.06) brightness(1.02) hue-rotate(-8deg);
-}
+/* No filter on the camera in the lights phase: a filter on live video is an extra full-screen pass on every
+   frame (measured as the single most expensive effect). Its warm, faded look comes from a flat tint on the
+   camcorder layer instead (.cam-vhs below), which costs nothing. The night grade below stays: it's the mood. */
+.play video { transition: filter 2.4s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .play.phase-flicker video { animation: vidFlicker 1.3s infinite; }
 .play.phase-dark video { filter: grayscale(0.7) contrast(1.35) brightness(0.55) sepia(0.3); }
 @keyframes vidFlicker {
@@ -297,24 +297,36 @@ input { font: inherit; }
 .beam-tint {
   position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 0.15s;
   background: radial-gradient(circle at 50% 46%, rgba(255, 236, 180, 0.22), transparent calc(var(--beam, 0px) * 0.9));
-  mix-blend-mode: screen;
 }
 .play.phase-dark.flash-on .beam-tint { opacity: 1; }
 
 canvas.fx, canvas.gl { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 canvas.gl { display: none; }
+.gl-host { display: contents; }
 
-.play > .danger {
-  position: absolute; inset: 0; pointer-events: none; opacity: var(--danger, 0);
-  background: radial-gradient(ellipse at center, transparent 40%, rgba(255, 40, 140, 0.45) 100%);
+/* the pink edge glow when a guest is close. Only exists while one is (class .near), and it pulses with
+   opacity alone, which the GPU does for free (a filter pulse redrew the whole screen every frame) */
+.play > .danger { position: absolute; inset: 0; pointer-events: none; opacity: var(--danger, 0); display: none; }
+.play.near > .danger { display: block; }
+.play > .danger::before {
+  content: ""; position: absolute; inset: 0;
+  background: radial-gradient(ellipse at center, transparent 40%, rgba(255, 40, 140, 0.62) 100%);
   animation: dangerPulse 0.9s ease-in-out infinite;
 }
-@keyframes dangerPulse { 50% { filter: brightness(1.6); } }
+@keyframes dangerPulse { 0%, 100% { opacity: 0.72; } 50% { opacity: 1; } }
 
+/* film grain + static. White noise with transparency drawn normally looks exactly like "screen" blending
+   but costs nothing extra; it's only a little bigger than the screen (it slides by up to 48 px). */
 .static-layer {
-  position: absolute; inset: -40%; pointer-events: none; opacity: var(--static, 0); mix-blend-mode: screen;
-  animation: grain 0.25s steps(5) infinite;
+  position: absolute; inset: -56px; pointer-events: none; opacity: calc(0.06 + var(--static, 0)); will-change: transform;
+  animation: grainPx 0.25s steps(5) infinite;
 }
+@keyframes grainPx {
+  0% { transform: translate(0, 0); } 20% { transform: translate(-40px, 20px); } 40% { transform: translate(30px, -30px); }
+  60% { transform: translate(-20px, 40px); } 80% { transform: translate(40px, -10px); } 100% { transform: translate(0, 0); }
+}
+/* the app-wide grain / scanlines / vignette would double up with the camcorder's own (below) */
+html.in-play .grain, html.in-play .scanlines, html.in-play .vignette { display: none; }
 
 .hud { position: absolute; inset: 0; pointer-events: none; z-index: 20; font-family: var(--hud); }
 .hud > * { pointer-events: auto; }
@@ -516,41 +528,50 @@ canvas.gl { display: none; }
 /* ============================================================ camcorder (play view) */
 .cam { position: absolute; inset: 0; pointer-events: none; }
 .cam-scratch {
-  inset: -30%; background: url("/tex/scratches.jpg") center / 70% auto; mix-blend-mode: screen; opacity: 0.16;
+  inset: -12%; background: url("/tex/scratches-a.webp") center / 90% auto; opacity: 0.16;
   animation: scratchJump 0.42s steps(1) infinite; will-change: transform;
 }
-/* only transforms change, so the GPU just slides the same picture around: nothing is redrawn */
+/* only transforms change, so the GPU just slides the same picture around: nothing is redrawn.
+   (scratches-a / smudge-a are the light parts of the old pictures as transparency: drawn normally they look
+   the same as "screen" blending did, without the extra pass over the whole screen every frame) */
 @keyframes scratchJump {
-  0% { transform: translate(0, 0); } 25% { transform: translate(-9%, 4%) scaleX(-1); }
+  0% { transform: translate(0, 0); } 25% { transform: translate(-8%, 4%) scaleX(-1); }
   50% { transform: translate(7%, -6%); } 75% { transform: translate(-4%, 8%) scaleY(-1); }
 }
-.cam-smudge { background: url("/tex/smudge.jpg") center / cover; mix-blend-mode: screen; opacity: 0.09; transition: opacity 0.3s; }
+.cam-smudge { background: url("/tex/smudge-a.webp") center / cover; opacity: 0.09; transition: opacity 0.3s; }
 .play.phase-dark.flash-on .cam-smudge { opacity: 0.22; }
 .cam-vhs {
   background:
+    linear-gradient(rgba(150, 100, 40, var(--warm, 0.13)), rgba(150, 100, 40, var(--warm, 0.13))),
     repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0 2px, rgba(0,0,0,0.22) 2px 3px),
     radial-gradient(ellipse at center, rgba(0,0,0,0) 50%, rgba(0,0,0,0.7) 100%);
 }
 /* colour fringing: grows as a guest gets closer */
 .cam-fringe {
-  opacity: calc(0.15 + var(--danger, 0) * 0.85); mix-blend-mode: screen;
+  opacity: calc(0.15 + var(--danger, 0) * 0.85);
   background:
     radial-gradient(ellipse at calc(50% - 6px * (1 + var(--danger, 0) * 3)) 50%, transparent 62%, rgba(255, 0, 60, 0.35) 100%),
     radial-gradient(ellipse at calc(50% + 6px * (1 + var(--danger, 0) * 3)) 50%, transparent 62%, rgba(0, 220, 255, 0.3) 100%);
 }
 /* a tracking-error band that tears across the tape now and then */
 .cam-glitch {
-  left: 0; right: 0; top: var(--gy, 40%); bottom: auto; height: var(--gh, 18px); opacity: var(--glitch, 0);
+  display: none; /* only while a glitch is on screen (.glitching): even invisible, it cost a pass every frame */
+  left: 0; right: 0; top: var(--gy, 40%); bottom: auto; height: var(--gh, 18px);
   background: repeating-linear-gradient(90deg, rgba(255,255,255,0.5) 0 3px, rgba(0,0,0,0.6) 3px 7px, rgba(255,0,80,0.35) 7px 9px);
   mix-blend-mode: difference; transform: translateX(var(--gx, 0px));
   backdrop-filter: hue-rotate(90deg) saturate(3) blur(1px);
 }
+.play.glitching .cam-glitch { display: block; }
 .cam-frame { inset: calc(10px + var(--safe-t)) 10px calc(10px + var(--safe-b)); }
 .cam-frame i { position: absolute; width: 26px; height: 26px; border: 2px solid rgba(242,233,201,0.55); }
 .cam-frame i:nth-child(1) { left: 0; top: 0; border-right: 0; border-bottom: 0; }
 .cam-frame i:nth-child(2) { right: 0; top: 0; border-left: 0; border-bottom: 0; }
 .cam-frame i:nth-child(3) { left: 0; bottom: 0; border-right: 0; border-top: 0; }
 .cam-frame i:nth-child(4) { right: 0; bottom: 0; border-left: 0; border-top: 0; }
+.play.phase-dark .cam-vhs { --warm: 0; }
+/* a phone the game had to go easy on (the frame-rate governor in Play.tsx) */
+html.lean .play video { filter: none !important; animation: none !important; }
+html.lean .cam-scratch { animation: none; }
 .play.phase-dark .cam-frame i { border-color: rgba(242,233,201,0.25); }
 
 /* popper button art */
@@ -563,7 +584,7 @@ canvas.gl { display: none; }
 .lowfx .play video, .lowfx .play.phase-dark video, .lowfx .play.phase-flicker video { filter: none !important; animation: none !important; transition: none; }
 .lowfx .play.phase-dark .dark-layer { transition: none; }
 .lowfx .beam-tint { display: none; }
-.lowfx .play > .danger { animation: none; }
+.lowfx .play > .danger::before { animation: none; }
 .lowfx .wallpaper, .lowfx .logo, .lowfx .party-overlay, .lowfx .party-overlay h1 { animation: none; }
 .lowfx .logo::before, .lowfx .logo::after { display: none; }
 .lowfx * { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }

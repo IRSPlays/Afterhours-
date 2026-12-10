@@ -241,26 +241,50 @@ function Pager({ hud, name, sense, trk, onLight, onPopper, onMenu }: {
   );
 }
 
+/** The full-screen effect layers the game loop drives (found once). */
+type Layers = Record<"dark" | "tint" | "danger" | "fringe" | "grain" | "glitch", HTMLElement | null>;
+
 export default function Play({ session, sensors, sound, onExit }: { session: Session; sensors: Sensors; sound: Sound; onExit: () => void }) {
   const root = useRef<HTMLDivElement>(null);
   const glitchRef = useRef({ until: 0 });
-  // the 3D layer loads in the background; until it's ready (or if WebGL is missing) the 2D drawings are used
+  // the 3D layer loads in the background; until it's ready (or if WebGL is missing) the 2D drawings are used.
+  // It's rebuilt from scratch, on a fresh canvas, whenever the graphics setting changes (some of what HIGH
+  // costs, like smoothed edges and the motion-blur buffer, can only be chosen when a canvas is made).
+  const w3dMod = useRef<typeof import("@/lib/world3d") | null>(null);
+  const w3dLow = useRef<boolean | null>(null);
+  const build3d = useCallback(() => {
+    const host = glHost.current, mod = w3dMod.current;
+    if (!host || !mod) return;
+    world3d.current?.dispose();
+    world3d.current = null;
+    gl.current?.remove();
+    const c = document.createElement("canvas");
+    c.className = "gl";
+    host.appendChild(c);
+    gl.current = c;
+    w3dLow.current = perf.low;
+    world3d.current = mod.World3D.create(c, perf.low);
+  }, []);
   useEffect(() => {
     let dead = false;
-    import("@/lib/world3d").then(({ World3D }) => {
-      if (dead || !gl.current) return;
-      world3d.current = World3D.create(gl.current, perf.low);
+    import("@/lib/world3d").then((mod) => {
+      if (dead) return;
+      w3dMod.current = mod;
+      build3d();
     }).catch(() => {});
     return () => {
       dead = true;
       world3d.current?.dispose();
       world3d.current = null;
+      gl.current?.remove();
+      gl.current = null;
     };
-  }, []);
+  }, [build3d]);
   const video = useRef<HTMLVideoElement>(null);
   const bg = useRef<HTMLCanvasElement>(null);
   const fx = useRef<HTMLCanvasElement>(null);
-  const gl = useRef<HTMLCanvasElement>(null);
+  const gl = useRef<HTMLCanvasElement | null>(null);
+  const glHost = useRef<HTMLDivElement>(null);
   const trk = useRef<HTMLCanvasElement>(null);
   const trkAt = useRef(0);
   const world3d = useRef<World3D | null>(null);
@@ -478,6 +502,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
     if (!sensors.stream && sensors.camAllowed && video.current && session.move !== "ar") {
       sensors.startCamera(video.current).then(() => setHasCam(!!sensors.stream));
     }
+    document.documentElement.classList.add("in-play"); // (globals.css: hides the menu screens' grain overlays)
     // debug handle for testing (open the page with ?debug)
     if (location.search.includes("debug")) Object.assign(window, { __afterhours: session, __sound: sound, __w3d: world3d, __depth: camDepth });
     // camera depth model for hiding monsters behind real things (downloads ~19 MB once, then cached)
@@ -517,6 +542,10 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
     let raf = 0;
     let last = performance.now();
     let hudAt = 0;
+    let layers: Layers | null = null;
+    let staticAt = 0;
+    let trkRO: ResizeObserver | null = null;
+    const trkSize = { w: 0, h: 0 };
     const tick = (nowMs: number) => {
       const now = nowMs / 1000;
       const dt = Math.min(0.1, (nowMs - last) / 1000);
@@ -671,27 +700,38 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       const near = 18 * Math.max(sk, 0.5);
       const danger = nearest ? clamp(1 - nearest.d / near, 0, 1) : 0;
 
-      // --- CSS-driven layers
+      // --- CSS-driven layers. Each value goes only on the layers that use it: a value set on the whole play
+      // screen makes the browser re-check the style of everything in it (the whole HUD) every time it changes.
       const el = root.current;
       if (el) {
-        const w = el.clientWidth, h = el.clientHeight;
+        const w = innerWidth, h = innerHeight; // (the play screen fills the window: no layout read needed)
         let beam = flashOn ? Math.min(w, h) * 0.62 : 0;
         if (flashOn && battery < 20 && Math.random() < 0.15) beam *= 0.3 + Math.random() * 0.5;
-        const css = (k: string, v: string) => {
-          if (el.style.getPropertyValue(k) !== v) el.style.setProperty(k, v);
+        if (!layers || !layers.dark?.isConnected) {
+          const q = (c: string) => el.querySelector<HTMLElement>(c);
+          layers = { dark: q(".dark-layer"), tint: q(".beam-tint"), danger: q(".danger"), fringe: q(".cam-fringe"), grain: q(".static-layer"), glitch: q(".cam-glitch") } as Layers;
+        }
+        const css = (k: string, v: string, ...on: (HTMLElement | null)[]) => {
+          for (const e of on) if (e && e.style.getPropertyValue(k) !== v) e.style.setProperty(k, v);
         };
-        css("--beam", `${Math.round(beam / 4) * 4}px`);
-        css("--danger", danger.toFixed(1));
-        css("--static", perf.low ? "0" : (danger * 0.35 + (s.phase === "flicker" ? Math.random() * 0.15 : 0)).toFixed(2));
-        // tracking glitch: a band tears across the tape now and then (more often in the dark / when close)
+        const Y = layers;
+        css("--beam", `${Math.round(beam / 4) * 4}px`, Y.dark, Y.tint);
+        css("--danger", danger.toFixed(1), Y.danger, Y.fringe);
+        // static: the flicker phase crackles it, ~8 times a second (not every frame)
         const gNow = performance.now();
+        if (gNow > staticAt) {
+          staticAt = gNow + 120;
+          css("--static", perf.low ? "0" : (danger * 0.35 + (s.phase === "flicker" ? Math.random() * 0.15 : 0)).toFixed(2), Y.grain);
+        }
+        // tracking glitch: a band tears across the tape now and then (more often in the dark / when close)
         if (!perf.low && gNow > glitchRef.current.until + 400 && Math.random() < (dark ? 0.006 : 0.0015) + danger * 0.02) {
           glitchRef.current.until = gNow + 90 + Math.random() * 220;
-          css("--gy", `${Math.round(Math.random() * 90)}%`);
-          css("--gh", `${Math.round(8 + Math.random() * 40)}px`);
-          css("--gx", `${Math.round((Math.random() - 0.5) * 30)}px`);
+          css("--gy", `${Math.round(Math.random() * 90)}%`, Y.glitch);
+          css("--gh", `${Math.round(8 + Math.random() * 40)}px`, Y.glitch);
+          css("--gx", `${Math.round((Math.random() - 0.5) * 30)}px`, Y.glitch);
         }
-        css("--glitch", gNow < glitchRef.current.until ? "1" : "0");
+        el.classList.toggle("glitching", gNow < glitchRef.current.until);
+        el.classList.toggle("near", danger > 0);
         el.classList.toggle("phase-dark", dark);
         el.classList.toggle("phase-flicker", s.phase === "flicker");
         el.classList.toggle("flash-on", flashOn);
@@ -740,7 +780,17 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
         drawWorld(vw);
         const tc = trk.current;
         if (tc) {
-          const tw = tc.clientWidth, th = tc.clientHeight;
+          // its size is measured only when it changes (reading it every frame can force a layout)
+          if (!trkRO) {
+            trkRO = new ResizeObserver(([e]) => {
+              trkSize.w = e.contentRect.width;
+              trkSize.h = e.contentRect.height;
+            });
+            trkRO.observe(tc);
+            trkSize.w = tc.clientWidth;
+            trkSize.h = tc.clientHeight;
+          }
+          const tw = trkSize.w, th = trkSize.h;
           if (tw && tc.width !== Math.round(tw * dpr)) {
             tc.width = Math.round(tw * dpr);
             tc.height = Math.round(th * dpr);
@@ -753,7 +803,10 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
             drawRadar(vw, { ctx: t2, cx: tw / 2, cy: th / 2 - 4, R: Math.min(tw, th) / 2 - 10, alarm: dark && danger > 0 });
           }
         }
-        if (gl.current) gl.current.style.display = W3 ? "block" : "none";
+        if (gl.current) {
+          const show = W3 ? "block" : "none";
+          if (gl.current.style.display !== show) gl.current.style.display = show;
+        }
         if (W3) W3.blur = !perf.low;
         if (W3 && basis) {
           const beamK = flashOn ? (battery < 20 && Math.random() < 0.15 ? 0.3 + Math.random() * 0.5 : 1) : 0;
@@ -842,42 +895,99 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       }
     };
     tickRef.current = tick;
-    // the browser's frame loop; while AR runs, the AR session drives tick() instead
-    // Frame-rate watchdog: if the first seconds run slowly, switch to LOW graphics by itself
-    // (unless the player picked a setting in the menu). LOW also caps drawing at 30 fps.
-    let lastDraw = 0, frames = 0, watchStart = 0, watched = false;
-    const dyn = { avg: 16, at: 0 };
+    // the browser's frame loop; while AR runs, the AR session drives tick() instead.
+    //
+    // Frame-rate governor. Watches the frame rate the WHOLE game, not just at the start: phones get hot after
+    // a few minutes and slow themselves down, so a game that starts smooth can turn laggy later. When frames
+    // keep running long it gives things up one at a time, cheapest loss first, and never flips back and forth:
+    //   1. HIGH: fewer pixels in the 3D layer (dynamic resolution, 1× down to 0.65×)
+    //   2. the camera AI for hiding monsters behind walls runs less often, then pauses (it's the biggest heater)
+    //   3. the priciest screen effects go (html.lean: the night grade on the camera, the jumping scratches)
+    //   4. LOW graphics (unless the player picked HIGH themselves: then it only suggests it)
+    //   5. on LOW: a lower resolution (unless the player picked one)
+    // LOW also caps drawing at 30 fps.
+    let lastDraw = 0;
+    const gov = { avg: 0, n: 0, at: 0, slow: 0, fast: 0, step: 0, start: 0, told: false };
     const loop = (ms: number) => {
       raf = requestAnimationFrame(loop);
       if (xr.current?.active) return;
       if (perf.low && ms - lastDraw < 30) return;
       const frameMs = lastDraw ? ms - lastDraw : 16;
       lastDraw = ms;
+      // the graphics setting changed (menu or governor): rebuild the 3D layer and re-tune the camera
+      if (w3dLow.current !== null && w3dLow.current !== perf.low) {
+        build3d();
+        sensors.applyRes();
+        if (perf.low && !occlusion.chosen) camDepth.stop();
+        else if (occlusion.on && session.move !== "ar") camDepth.start();
+      }
       tick(ms);
-      // HIGH: dynamic resolution. If frames keep running long, draw the 3D layer with fewer pixels;
-      // when there's headroom again, sharpen it back up. Much smoother than dropping to LOW.
+      // ignore one-off hitches (a card, a hidden tab) and the first seconds (loading)
+      if (!gov.start) gov.start = ms + 2500;
+      if (ms < gov.start || frameMs > 250 || document.hidden) return;
+      gov.avg += frameMs;
+      gov.n++;
+      if (ms - gov.at < 1000) return;
+      const avg = gov.avg / gov.n;
+      gov.at = ms;
+      gov.avg = gov.n = 0;
       const W3 = world3d.current;
+      // HIGH aims for 60 fps (slow = under ~42), LOW is capped at 30 (slow = under ~24)
+      const slowMs = perf.low ? 42 : 24;
+      if (avg > slowMs) {
+        gov.slow++;
+        gov.fast = 0;
+      } else {
+        gov.fast++;
+        gov.slow = 0;
+      }
+      // 1. dynamic resolution (HIGH): down after 2 slow seconds, back up only after 6 quick ones
       if (W3 && !perf.low) {
-        dyn.avg += (Math.min(frameMs, 100) - dyn.avg) * 0.05;
-        if (ms - dyn.at > 1000) {
-          dyn.at = ms;
-          if (dyn.avg > 24 && W3.scale > 0.65) W3.scale = Math.max(0.65, W3.scale - 0.1);
-          else if (dyn.avg < 18 && W3.scale < 1) W3.scale = Math.min(1, W3.scale + 0.05);
+        if (gov.slow >= 2 && W3.scale > 0.65) {
+          W3.scale = Math.max(0.65, W3.scale - 0.1);
+          gov.slow = 0;
+          return;
+        }
+        if (gov.fast >= 6 && avg < 18 && W3.scale < 1) {
+          W3.scale = Math.min(1, W3.scale + 0.05);
+          gov.fast = 0;
         }
       }
-      if (!watched) {
-        if (!watchStart) watchStart = ms + 1500; // ignore start-up hiccups
-        else if (ms > watchStart) {
-          frames++;
-          if (ms - watchStart > 3000) {
-            watched = true;
-            const fps = (frames * 1000) / (ms - watchStart);
-            if (fps < 40 && !perf.low && !perf.chosen) {
-              setLow(true, false);
-              toastRef.current(`LOW GRAPHICS ON (${Math.round(fps)} FPS) · CHANGE IN MENU`);
-            }
-          }
+      if (gov.slow < 3) return; // the steps below only after 3 slow seconds in a row
+      gov.slow = 0;
+      const fps = Math.round(1000 / avg);
+      // 2. the camera AI: half as often, then paused
+      if (camDepth.state === "ready" || camDepth.state === "loading") {
+        if (camDepth.minGap < 400) {
+          camDepth.minGap = 400;
+          return;
         }
+        if (!occlusion.chosen) {
+          camDepth.stop();
+          toastRef.current("PHONE IS HOT · WALL HIDING PAUSED");
+          return;
+        }
+      }
+      // 3. the priciest screen effects (the night colour grade on the camera, the jumping scratches)
+      if (!perf.low && !document.documentElement.classList.contains("lean")) {
+        document.documentElement.classList.add("lean");
+        return;
+      }
+      // 4. LOW graphics
+      if (!perf.low) {
+        if (!perf.chosen) {
+          setLow(true, false);
+          toastRef.current(`LOW GRAPHICS ON (${fps} FPS) · CHANGE IN MENU`);
+        } else if (!gov.told) {
+          gov.told = true;
+          toastRef.current(`RUNNING SLOW (${fps} FPS) · TRY LOW GRAPHICS IN MENU`);
+        }
+        return;
+      }
+      // 5. LOW and still slow: fewer pixels
+      if (!perf.resChosen && perf.res !== "xlow") {
+        perf.res = perf.res === "high" ? "medium" : perf.res === "medium" ? "low" : "xlow";
+        sensors.applyRes();
       }
     };
     raf = requestAnimationFrame(loop);
@@ -886,8 +996,10 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       xr.current?.end();
       removeEventListener("keydown", kd);
       removeEventListener("keyup", ku);
+      document.documentElement.classList.remove("in-play", "lean");
+      trkRO?.disconnect();
     };
-  }, [session, sensors, sound]);
+  }, [session, sensors, sound, build3d]);
 
   // ------------------------------------------------------------ input handlers
   const toggleFlash = useCallback(() => {
@@ -959,7 +1071,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
     setHasCam(false);
     try {
       const t = new XRTracker();
-      t.setDepthRate(perf.low ? 3 : 1); // depth for occlusion: every frame on HIGH, every 3rd on LOW
+      t.setDepthRate(perf.low ? 4 : 2); // depth for occlusion: every 2nd frame on HIGH (plenty for walls), every 4th on LOW
       xr.current = t;
       await t.start(
         root.current!,
@@ -1046,7 +1158,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       <canvas ref={bg} className="bg" style={{ display: hasCam || xrState === "on" ? "none" : "block" }} />
       <div className="dark-layer" />
       <div className="beam-tint" />
-      <canvas ref={gl} className="gl" />
+      <div ref={glHost} className="gl-host" />
       <canvas ref={fx} className="fx" />
       <div className="danger" />
       <div className="static-layer grain-img" />

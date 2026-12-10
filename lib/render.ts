@@ -727,7 +727,9 @@ export function drawWorld(v: View) {
 
   const fade = (d: number) => 1 - smooth(VIEW_DIST * 0.7, VIEW_DIST, d);
 
-  for (const it of s.items) {
+  // (with the 3D layer on, coins, batteries, tickets, doors, booths, the exit, poppers and guests are all drawn
+  // there: skip them here entirely, not just their drawing)
+  for (const it of v.three ? [] : s.items) {
     const big = it.kind === "bigcoin";
     const h = it.kind === "ticket" ? 0.9 : it.kind === "battery" ? 0.55 : big ? 0.6 : 0.42;
     const p = project(v, it, h);
@@ -758,23 +760,21 @@ export function drawWorld(v: View) {
     });
   }
 
-  for (const r of s.rooms) {
+  for (const r of v.three ? [] : s.rooms) {
     const p = project(v, r, 2.2);
     if (!p.visible || p.d > 90) continue;
-    if (v.three) continue;
     list.push({ d: p.d, box: boxOf(p, 34, 0.7), draw: () => drawDoor(v, p.x, p.y, Math.max(p.size, 34), r.unlocked, r.name, r.cost, p.d, r.unlocked ? 1 : lightAt(v, p.rel, p.d) + 0.25) });
   }
-  for (const b of s.booths) {
+  for (const b of v.three ? [] : s.booths) {
     const p = project(v, b, 2.4);
     if (!p.visible || p.d > 90) continue;
-    if (v.three) continue;
     list.push({ d: p.d, box: boxOf(p, 36, 0.8), draw: () => drawBooth(v, p.x, p.y, Math.max(p.size, 36), t, p.d, lightAt(v, p.rel, p.d) + 0.3) });
   }
-  if (s.exit) {
+  if (s.exit && !v.three) {
     const p = project(v, s.exit, 2.6);
-    if (p.visible && !v.three) list.push({ d: p.d, draw: () => drawExit(v, p.x, p.y, Math.max(p.size, 40), t, p.d) });
+    if (p.visible) list.push({ d: p.d, draw: () => drawExit(v, p.x, p.y, Math.max(p.size, 40), t, p.d) });
   }
-  for (const dcy of s.decoys) {
+  for (const dcy of v.three ? [] : s.decoys) {
     const p = project(v, dcy, 0.6);
     if (!p.visible) continue;
     list.push({
@@ -804,7 +804,8 @@ export function drawWorld(v: View) {
   if (s.phase === "dark") {
     for (const m of s.monsters) {
       if (m.state === "popped" || m.state === "away") continue;
-      const at = glide(m.id, m, v.dt);
+      const at = glide(m.id, m, v.dt); // (the 3D layer uses these smoothed positions too)
+      if (v.three) continue;
       const p = project(v, at, 2.5);
       if (!p.visible || p.d > 40) continue;
       const l = lightAt(v, p.rel, p.d);

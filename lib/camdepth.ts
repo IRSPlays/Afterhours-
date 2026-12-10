@@ -70,6 +70,8 @@ export class CamDepth {
   private scale: { a: number; b: number } | null = null;
   /** model input width in px (a multiple of 14); smaller on slow phones */
   private inW = 182;
+  /** shortest gap between pictures sent to the model, ms (the game raises it when the phone is struggling) */
+  minGap = 160;
 
   start() {
     if (this.worker || this.state === "fail") return;
@@ -109,7 +111,9 @@ export class CamDepth {
   capture(video: HTMLVideoElement | null, b: CamBasis) {
     if (this.state !== "ready" || this.busy || !video || video.readyState < 2 || !video.videoWidth) return;
     const now = performance.now();
-    if (now - this.lastSend < 120) return; // ~8 a second at most: leave the GPU some time for the game
+    // at most ~6 a second, and never more than about a third of the GPU's time (the model and the game share it,
+    // and a phone that's busy all the time heats up and slows down)
+    if (now - this.lastSend < Math.max(this.minGap, this.ms * 3)) return;
     this.lastSend = now;
     const W = this.inW;
     const H = Math.max(14, Math.round((W * (b.h / b.w)) / 14) * 14);
@@ -178,7 +182,7 @@ export class CamDepth {
         xs.push(1 / Z);
         ys.push(disp[j * W + i]);
       }
-    this.debug = { samples: xs.length, dmin: Math.min(...disp), dmax: Math.max(...disp) };
+    this.debug = { samples: xs.length }; // (no Math.min(...disp): ~70k arguments, too many for some browsers)
     if (xs.length < 60) return this.fail("few floor samples");
     // Anything standing on the floor (walls, tables, people) is CLOSER than the floor would be at that
     // pixel, so its disparity is higher. So: per band of floor distance, take a low percentile (the floor),

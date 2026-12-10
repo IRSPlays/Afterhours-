@@ -24,6 +24,10 @@ export const occlusion = {
   get on() {
     return enabled ?? !perf.low;
   },
+  /** the player picked ON or OFF themselves (the game won't switch it for them) */
+  get chosen() {
+    return enabled !== null;
+  },
   set(on: boolean) {
     enabled = on;
     try {

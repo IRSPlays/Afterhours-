@@ -166,7 +166,9 @@ export class Sound {
   private loop(name: LoopName, vol: number, ramp = 0.6) {
     const l = this.loops.get(name);
     if (!l || !this.ctx) return;
-    if (Math.abs(l.target - vol) < 0.002) return;
+    // (called every frame: only small steps get through, so the audio thread isn't handed a new ramp
+    // 60 times a second; every ramp is a scheduled event it has to work through)
+    if (Math.abs(l.target - vol) < (vol === 0 ? 0.002 : 0.02)) return;
     l.target = vol;
     l.gain.gain.setTargetAtTime(vol, this.now, ramp / 3);
     if (l.stopAt) clearTimeout(l.stopAt);
@@ -195,7 +197,11 @@ export class Sound {
     }
     const dark = phase === "dark";
     const over = phase === "won" || phase === "lost";
-    this.loop("hum", phase === "lights" || phase === "mapping" ? 0.22 : phase === "flicker" ? (Math.random() < 0.25 ? 0 : 0.22) : 0, 0.1);
+    // the hum stutters with the dying lights (re-rolled ~8 times a second, not every frame)
+    if (phase !== "flicker" || this.now > this.humAt) {
+      this.humAt = this.now + 0.12;
+      this.loop("hum", phase === "lights" || phase === "mapping" ? 0.22 : phase === "flicker" ? (Math.random() < 0.25 ? 0 : 0.22) : 0, 0.1);
+    }
     this.loop("carnival", over ? 0 : phase === "mapping" ? 0.12 : phase === "lights" ? 0.3 : phase === "flicker" ? 0.32 : 0, 1.2);
     this.loop("flicker", phase === "flicker" ? 0.35 : 0, 0.3);
     this.loop("drone", dark ? 0.45 + danger * 0.25 : 0, 2);
@@ -205,7 +211,11 @@ export class Sound {
     this.loop("chase", dark && danger > 0.25 ? Math.min(0.75, (danger - 0.25) * 1.4) : 0, danger > 0.25 ? 0.8 : 2.5);
     if (carnival && phase === "flicker") {
       // the funfair music winds down like a dying record player
-      carnival.el.playbackRate = Math.max(0.55, carnival.el.playbackRate - 0.0012 - Math.random() * 0.001);
+      // (a few times a second, not every frame: each change restarts the browser's resampler)
+      if (this.now > this.rateAt) {
+        this.rateAt = this.now + 0.25;
+        carnival.el.playbackRate = Math.max(0.55, carnival.el.playbackRate - 0.02 - Math.random() * 0.015);
+      }
     }
     // music box fades out if no guest has been heard for a moment
     if (this.now - this.boxSeen > 1.2) this.loop("musicbox", 0, 1.5);
@@ -283,9 +293,15 @@ export class Sound {
     if (level === 0) for (const n of LOOPS) this.loop(n, 0, 0.3);
   }
 
+  private staticLevel = -1;
+  private rateAt = 0;
+  private humAt = 0;
   setStatic(level: number) {
     if (!this.ctx) return;
-    this.noise.gain.setTargetAtTime(level * 0.06, this.now, 0.1);
+    const v = Math.round(level * 20) / 20; // steps of 0.05: no new ramp every frame
+    if (v === this.staticLevel) return;
+    this.staticLevel = v;
+    this.noise.gain.setTargetAtTime(v * 0.06, this.now, 0.1);
   }
 
   // ------------------------------------------------------------------ synth fallbacks / tiny blips

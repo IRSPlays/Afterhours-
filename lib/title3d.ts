@@ -75,6 +75,9 @@ export class TitleScene {
   }
 
   dispose() {
+    // let the phone have the graphics context back now (otherwise each visit to the title leaks one)
+    this.p.dispose();
     this.r.dispose();
+    this.r.forceContextLoss();
   }
 }

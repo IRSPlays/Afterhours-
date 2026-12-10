@@ -4,6 +4,10 @@
 //
 // Performance: one renderer, shared geometry/materials, instanced coins, one shadow-casting
 // light only on HIGH graphics, pixel ratio capped (1 on LOW), and nothing drawn that is out of range.
+// The set of lights never changes during a game (lights are dimmed to 0, never added, removed or hidden),
+// because three.js builds a new shader for every material whenever it does: that froze the game for up
+// to a second at the jumpscare and when the flashlight came on. Every shader is built while the game
+// loads instead (warmUp).
 import * as THREE from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { GRAB_TIME, LIGHT_CONE, POP_TIME, scaleOf } from "./config";
@@ -284,6 +288,18 @@ export class World3D {
   private streamerMats: THREE.Material[] = [];
   private flick = 1;
   private size = { w: 0, h: 0, dpr: 0 };
+  /** true once every shader the game can need has been built */
+  ready = false;
+  // scratch objects, reused every frame (no garbage)
+  private m4 = new THREE.Matrix4();
+  private q = new THREE.Quaternion();
+  private qFlat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+  private pos = new THREE.Vector3();
+  private scl = new THREE.Vector3();
+  private up = new THREE.Vector3(0, 1, 0);
+  private skyDay = new THREE.Color("#fff3d1");
+  private skyDark = new THREE.Color("#4a5a80");
+  private ids = new Set<string>();
 
   static create(canvas: HTMLCanvasElement, low: boolean): World3D | null {
     try {
@@ -311,7 +327,9 @@ export class World3D {
     this.r.toneMapping = THREE.ACESFilmicToneMapping;
     this.r.toneMappingExposure = 1.0;
     this.r.shadowMap.enabled = !low;
-    this.r.shadowMap.type = THREE.PCFSoftShadowMap;
+    // (PCFSoftShadowMap is gone from three.js: asking for it made three swap in PCF at the first shadow,
+    // which rebuilt shaders mid-game. PCF is soft now anyway.)
+    this.r.shadowMap.type = THREE.PCFShadowMap;
     this.cam.matrixAutoUpdate = false;
     this.scene.add(this.cam);
 
@@ -329,8 +347,9 @@ export class World3D {
     this.spot = new THREE.SpotLight("#ffe9bd", 0, 30, (LIGHT_CONE * 1.35 * Math.PI) / 180, 0.55, 1.1);
     this.spot.position.set(0.05, -0.08, 0);
     this.spot.target.position.set(0, -0.02, -1);
-    this.spot.castShadow = !low;
+    this.spot.castShadow = !low; // fixed for the whole game (see the top of this file)
     this.spot.shadow.mapSize.set(512, 512);
+    this.r.shadowMap.autoUpdate = false; // the shadow map is only redrawn while the flashlight is on
     this.spot.shadow.bias = -0.0005;
     this.spot.shadow.camera.near = 0.3;
     this.spot.shadow.camera.far = 30;
@@ -340,7 +359,7 @@ export class World3D {
     this.ground = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.ShadowMaterial({ opacity: 0.55 }));
     this.ground.rotation.x = -Math.PI / 2;
     this.ground.receiveShadow = true;
-    this.ground.visible = !low;
+    this.ground.visible = false; // only while the flashlight casts shadows
     this.scene.add(this.ground);
     this.depthQuad.frustumCulled = false;
     this.depthQuad.renderOrder = -100; // before every model
@@ -397,11 +416,57 @@ export class World3D {
     this.jumpLight.position.set(0, -0.35, -0.2);
     this.jumpVeil = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), new THREE.MeshBasicMaterial({ color: "#000", transparent: true, opacity: 0, depthWrite: false }));
     this.jumpVeil.position.z = -6;
-    this.jumpRig.add(this.jumpLight, this.jumpVeil);
-    this.jumpRig.visible = false;
+    this.jumpVeil.visible = false;
+    this.jumpRig.add(this.jumpLight, this.jumpVeil); // the rig (and its light) always stays "visible": see the top
     this.cam.add(this.jumpRig);
 
     pooperKit(low);
+    this.warmUp();
+  }
+
+  /**
+   * Build every shader the game can need now, while it loads, so nothing new has to be built in the
+   * middle of play: one of everything (a Pooper, a battery, a ticket, a door, a booth, the exit, a popper)
+   * is compiled out of sight with the lights exactly as they'll be all game, then thrown away.
+   * Phones that can build shaders in the background (most) don't even pause the start screen.
+   */
+  private warmUp() {
+    const warm = new THREE.Group();
+    const p = new Pooper("#ff4fa3", 1, this.low);
+    warm.add(p.root, this.makeBattery(), this.makeTicket(), this.makeDoor(), this.makeBooth(), this.makeExit(), this.makePopper());
+    warm.visible = false; // compiled, never drawn
+    this.scene.add(warm);
+    const blur = this.blurScene;
+    const done = () => {
+      if (this.disposed) return; // rebuilt or left the game before the shaders were ready
+      // the flashlight's shadow pass has shaders of its own, which only a real draw builds: draw the Pooper
+      // once in front of the lens (lights at 0) and wipe it in the same moment, before the screen shows it
+      if (!this.low) {
+        try {
+          this.cam.add(p.root); // in front of the lens wherever the camera points by now
+          p.root.position.set(0, -1.6, -4);
+          this.r.shadowMap.needsUpdate = true;
+          this.r.render(this.scene, this.cam);
+          this.r.clear();
+        } catch {
+          /* only a warm-up */
+        }
+      }
+      warm.removeFromParent();
+      p.dispose();
+      this.ready = true;
+    };
+    try {
+      this.r.compile(blur, this.blurCam);
+      this.r.compileAsync(this.scene, this.cam).then(done, done);
+    } catch {
+      done();
+    }
+  }
+
+  /** A shape shared by every door / booth / exit / popper (made once, freed with the renderer). */
+  private g<T extends THREE.BufferGeometry>(key: string, make: () => T): T {
+    return (this.geo[key] ??= make()) as T;
   }
 
   /** Match the camera picture: same pose and lens as the 2D projection. */
@@ -487,17 +552,17 @@ export class World3D {
   private makeDoor() {
     const g = new THREE.Group();
     const F = this.mat.frame;
-    const post = new THREE.BoxGeometry(0.1, 2.2, 0.14);
+    const post = this.g("doorPost", () => new THREE.BoxGeometry(0.1, 2.2, 0.14));
     for (const x of [-0.55, 0.55]) {
       const p = new THREE.Mesh(post, F);
       p.position.set(x, 1.1, 0);
       g.add(p);
     }
-    const top = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.12, 0.14), F);
+    const top = new THREE.Mesh(this.g("doorTop", () => new THREE.BoxGeometry(1.2, 0.12, 0.14)), F);
     top.position.y = 2.2;
     g.add(top);
     // the room beyond: warm light when it's open
-    const inside = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 2.14), this.mat.warm);
+    const inside = new THREE.Mesh(this.g("doorIn", () => new THREE.PlaneGeometry(1.0, 2.14)), this.mat.warm);
     inside.position.set(0, 1.07, -0.05);
     inside.name = "inside";
     g.add(inside);
@@ -505,17 +570,17 @@ export class World3D {
     const hinge = new THREE.Group();
     hinge.position.set(-0.5, 0, 0.02);
     hinge.name = "hinge";
-    const panel = new THREE.Mesh(new THREE.BoxGeometry(1.0, 2.14, 0.05), this.mat.door);
+    const panel = new THREE.Mesh(this.g("doorPanel", () => new THREE.BoxGeometry(1.0, 2.14, 0.05)), this.mat.door);
     panel.position.set(0.5, 1.07, 0);
     hinge.add(panel);
-    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), this.mat.lock);
+    const knob = new THREE.Mesh(this.g("knob", () => new THREE.SphereGeometry(0.035, 10, 8)), this.mat.lock);
     knob.position.set(0.88, 1.0, 0.05);
     hinge.add(knob);
     // padlock + hasp
     const lock = new THREE.Group();
     lock.name = "lock";
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.08, 0.035), this.mat.lock);
-    const shackle = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.007, 6, 12, Math.PI), this.mat.metal);
+    const body = new THREE.Mesh(this.g("lockBody", () => new THREE.BoxGeometry(0.09, 0.08, 0.035)), this.mat.lock);
+    const shackle = new THREE.Mesh(this.g("shackle", () => new THREE.TorusGeometry(0.03, 0.007, 6, 12, Math.PI)), this.mat.metal);
     shackle.position.y = 0.04;
     lock.add(body, shackle);
     lock.position.set(0.88, 1.15, 0.07);
@@ -526,13 +591,13 @@ export class World3D {
 
   private makeBooth() {
     const g = new THREE.Group();
-    const counter = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.0, 0.6), this.mat.counter);
+    const counter = new THREE.Mesh(this.g("counter", () => new THREE.BoxGeometry(1.6, 1.0, 0.6)), this.mat.counter);
     counter.position.y = 0.5;
     g.add(counter);
-    const top = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.05, 0.7), this.mat.wood);
+    const top = new THREE.Mesh(this.g("counterTop", () => new THREE.BoxGeometry(1.7, 0.05, 0.7)), this.mat.wood);
     top.position.y = 1.02;
     g.add(top);
-    const postG = new THREE.CylinderGeometry(0.03, 0.03, 2.3, 8);
+    const postG = this.g("boothPost", () => new THREE.CylinderGeometry(0.03, 0.03, 2.3, 8));
     for (const x of [-0.78, 0.78])
       for (const z of [-0.28, 0.28]) {
         const p = new THREE.Mesh(postG, this.mat.wood);
@@ -540,23 +605,23 @@ export class World3D {
         g.add(p);
       }
     // sloped striped awning with a scalloped edge
-    const aw = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 0.95), this.mat.awning);
+    const aw = new THREE.Mesh(this.g("awning", () => new THREE.PlaneGeometry(1.8, 0.95)), this.mat.awning);
     aw.position.set(0, 2.25, 0.12);
     aw.rotation.x = -1.05;
     g.add(aw);
-    const scG = new THREE.CircleGeometry(0.1, 10, Math.PI, Math.PI);
+    const scG = this.g("scallop", () => new THREE.CircleGeometry(0.1, 10, Math.PI, Math.PI));
     for (let i = 0; i < 9; i++) {
       const sc = new THREE.Mesh(scG, this.mat.awning);
       sc.position.set(-0.8 + i * 0.2, 2.01, 0.53);
       g.add(sc);
     }
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 0.25), this.mat.prizes);
+    const sign = new THREE.Mesh(this.g("prizes", () => new THREE.PlaneGeometry(1.0, 0.25)), this.mat.prizes);
     sign.position.set(0, 2.5, 0.02);
     g.add(sign);
     // a few sad prize balloons tied to the counter
     const cols = ["#ff4fa3", "#3fd0ff", "#ffd23f"];
     cols.forEach((c, i) => {
-      const b = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 10), new THREE.MeshStandardMaterial({ color: c, roughness: 0.3 }));
+      const b = new THREE.Mesh(this.g("balloon", () => new THREE.SphereGeometry(0.12, 12, 10)), (this.mat[`bal${c}`] ??= new THREE.MeshStandardMaterial({ color: c, roughness: 0.3 })));
       b.scale.y = 1.2;
       b.position.set(-0.6 + i * 0.12, 1.9 + i * 0.12, 0.3);
       b.name = "bal";
@@ -569,19 +634,19 @@ export class World3D {
   private makeExit() {
     const g = new THREE.Group();
     const F = this.mat.frame;
-    const post = new THREE.BoxGeometry(0.12, 2.4, 0.16);
+    const post = this.g("exitPost", () => new THREE.BoxGeometry(0.12, 2.4, 0.16));
     for (const x of [-0.65, 0.65]) {
       const p = new THREE.Mesh(post, F);
       p.position.set(x, 1.2, 0);
       g.add(p);
     }
-    const top = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.14, 0.16), F);
+    const top = new THREE.Mesh(this.g("exitTop", () => new THREE.BoxGeometry(1.42, 0.14, 0.16)), F);
     top.position.y = 2.4;
     g.add(top);
-    const light = new THREE.Mesh(new THREE.PlaneGeometry(1.18, 2.34), this.mat.exitLight);
+    const light = new THREE.Mesh(this.g("exitLight", () => new THREE.PlaneGeometry(1.18, 2.34)), this.mat.exitLight);
     light.position.set(0, 1.17, -0.02);
     g.add(light);
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.24, 0.08), [F, F, F, F, this.mat.exitSign, F]);
+    const sign = new THREE.Mesh(this.g("exitSign", () => new THREE.BoxGeometry(0.7, 0.24, 0.08)), [F, F, F, F, this.mat.exitSign, F]);
     sign.position.set(0, 2.68, 0);
     g.add(sign);
     g.add(this.blob(2.4, 0.5));
@@ -590,17 +655,20 @@ export class World3D {
 
   private makePopper() {
     const g = new THREE.Group();
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.2, 14, 1, true), this.mat.coneP);
+    const cone = new THREE.Mesh(this.g("popCone", () => new THREE.ConeGeometry(0.05, 0.2, 14, 1, true)), this.mat.coneP);
     cone.rotation.z = Math.PI / 2 + 0.25;
     cone.position.set(0, 0.05, 0);
     g.add(cone);
     // streamers spilled across the floor
     const S = this.streamerMats;
     for (let i = 0; i < 6; i++) {
-      const pts: THREE.Vector3[] = [];
-      const a = (i - 2.5) * 0.25;
-      for (let k = 0; k < 8; k++) pts.push(new THREE.Vector3(-0.1 - k * 0.06 * Math.cos(a), 0.01 + Math.sin(k * 1.3 + i) * 0.015 + (k === 0 ? 0.04 : 0), k * 0.06 * Math.sin(a) + Math.sin(k + i) * 0.03));
-      const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, 0.006, 4), S[i % 3]);
+      const tubeG = this.g(`streamer${i}`, () => {
+        const pts: THREE.Vector3[] = [];
+        const a = (i - 2.5) * 0.25;
+        for (let k = 0; k < 8; k++) pts.push(new THREE.Vector3(-0.1 - k * 0.06 * Math.cos(a), 0.01 + Math.sin(k * 1.3 + i) * 0.015 + (k === 0 ? 0.04 : 0), k * 0.06 * Math.sin(a) + Math.sin(k + i) * 0.03));
+        return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, 0.006, 4);
+      });
+      const tube = new THREE.Mesh(tubeG, S[i % 3]);
       g.add(tube);
     }
     g.add(this.blob(0.5, 0.6));
@@ -617,7 +685,8 @@ export class World3D {
     const me = b.me;
     this.syncCamera(b);
     for (const e of this.objs.values()) e.used = false;
-    const W = (x: number, y: number) => [x - me.x, -(y - me.y)] as const; // game -> three (x, z)
+    // game -> three: x = gx - me.x, z = -(gy - me.y)
+    const mx = me.x, my = me.y;
     const reach = 24 * Math.max(scaleOf(s.settings.radius), 0.5);
 
     // ---- lighting for the moment
@@ -626,13 +695,16 @@ export class World3D {
     if (!flicker) this.flick = 1;
     const dayK = F.dark ? 0 : flicker ? this.flick : s.phase === "won" || s.phase === "lost" ? 0.8 : 1;
     this.hemi.intensity = 0.025 + 0.875 * dayK;
-    this.hemi.color.set(F.dark ? "#4a5a80" : "#fff3d1");
+    this.hemi.color.copy(F.dark ? this.skyDark : this.skyDay);
     this.sun.intensity = 1.0 * dayK;
     this.scene.environmentIntensity = 0.015 + 0.6 * dayK;
     const flash = F.dark && F.flashOn ? F.beam : 0;
     this.spot.intensity = flash * 9;
     this.spot.distance = reach * 1.25;
-    this.spot.castShadow = !this.low && flash > 0;
+    // shadows only while the flashlight shines: redraw the shadow map and show the floor that catches them
+    const shadows = !this.low && flash > 0;
+    this.r.shadowMap.needsUpdate = shadows;
+    this.ground.visible = shadows;
     this.blobMat.opacity = 0.25 + 0.6 * Math.max(dayK, flash * 0.8);
     const ledOn = Math.sin(t * 5) > 0 ? 1 : 0.25;
     (this.mat.led as THREE.MeshBasicMaterial).color.setRGB(0.24 * ledOn, ledOn, 0.48 * ledOn);
@@ -640,11 +712,10 @@ export class World3D {
     kit.mats.head.emissiveIntensity = F.dark ? 0.9 : 0;
 
     // ---- coins (instanced)
-    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), scl = new THREE.Vector3();
-    const up = new THREE.Vector3(0, 1, 0);
+    const { m4, q, pos, scl, up } = this;
     let nc = 0;
     for (const it of s.items) {
-      const [x, z] = W(it.x, it.y);
+      const x = it.x - mx, z = my - it.y;
       const d = Math.hypot(x, z);
       if (it.kind === "coin" || it.kind === "bigcoin") {
         if (d > 22 || nc >= MAX_COINS) continue;
@@ -656,9 +727,8 @@ export class World3D {
         scl.setScalar(k);
         this.coins.setMatrixAt(nc, m4.compose(pos, q, scl));
         pos.y = (it.z ?? 0) + 0.004;
-        q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
         scl.setScalar(0.26 * k);
-        this.coinShadows.setMatrixAt(nc, m4.compose(pos, q, scl));
+        this.coinShadows.setMatrixAt(nc, m4.compose(pos, this.qFlat, scl));
         nc++;
         continue;
       }
@@ -685,12 +755,12 @@ export class World3D {
     this.coinShadows.instanceMatrix.needsUpdate = true;
 
     // ---- rooms, booths, exit: face back toward the start spot, where everyone came from
+    const ox = -mx, oz = my; // the start spot (0, 0)
     for (const r of s.rooms) {
-      const [x, z] = W(r.x, r.y);
+      const x = r.x - mx, z = my - r.y;
       if (Math.hypot(x, z) > 90) continue;
       const g = this.slot(r.id, "door", () => this.makeDoor());
       g.position.set(x, r.z ?? 0, z);
-      const [ox, oz] = W(0, 0);
       this.faceToward(g, x, z, ox, oz);
       const hinge = g.getObjectByName("hinge")!;
       const open = r.unlocked ? -1.9 : 0;
@@ -699,38 +769,38 @@ export class World3D {
       g.getObjectByName("inside")!.visible = r.unlocked;
     }
     for (const bo of s.booths) {
-      const [x, z] = W(bo.x, bo.y);
+      const x = bo.x - mx, z = my - bo.y;
       if (Math.hypot(x, z) > 90) continue;
       const g = this.slot(bo.id, "booth", () => this.makeBooth());
       g.position.set(x, bo.z ?? 0, z);
-      const [ox, oz] = W(0, 0);
       this.faceToward(g, x, z, ox, oz);
       g.children.forEach((c, i) => {
         if (c.name === "bal") c.position.x += Math.sin(t * 0.8 + i) * 0.0008;
       });
     }
     if (s.exit) {
-      const [x, z] = W(s.exit.x, s.exit.y);
+      const x = s.exit.x - mx, z = my - s.exit.y;
       const g = this.slot("exit", "exit", () => this.makeExit());
       g.position.set(x, s.exit.z ?? 0, z);
       this.faceToward(g, x, z, 0, 0);
     }
     s.decoys.forEach((dc, i) => {
-      const [x, z] = W(dc.x, dc.y);
+      const x = dc.x - mx, z = my - dc.y;
       const g = this.slot(`decoy${i}`, "popper", () => this.makePopper());
       g.position.set(x, 0, z);
       g.rotation.y = i * 1.7;
     });
 
     // ---- Party Poopers: only in the dark
-    const seen = new Set<string>();
+    const seen = this.ids;
+    seen.clear();
     let nearest: Pooper | null = null;
     let nearD = 1e9;
     if (s.phase === "dark") {
       for (const mo of s.monsters) {
         if (mo.state === "popped" || mo.state === "away") continue;
         const at = F.shown(mo.id) ?? mo;
-        const [x, z] = W(at.x, at.y);
+        const x = at.x - mx, z = my - at.y;
         const d = Math.hypot(x, z);
         if (d > 40) continue;
         seen.add(mo.id);
@@ -801,13 +871,15 @@ export class World3D {
       this.jumpP.root.rotation.set(0, 0, 0);
       this.jumpP.root.scale.setScalar(1);
       this.jumpP.pose({ t, dt, moving: false, hunting: true, lit: 0, grab: 0.9, look: 0, notice: 1, noBlow: true });
-      this.jumpRig.visible = fade > 0.02;
+      this.jumpVeil.visible = fade > 0.02;
       this.jumpLight.intensity = (2.2 + Math.random() * 1.6) * fade;
       (this.jumpVeil.material as THREE.MeshBasicMaterial).opacity = 0.85 * fade;
       this.jumpP.root.visible = fade > 0.15;
       kit.mats.head.emissiveIntensity = Math.max(kit.mats.head.emissiveIntensity, 0.4);
     } else {
-      this.jumpRig.visible = false;
+      this.jumpVeil.visible = false;
+      this.jumpLight.intensity = 0; // dimmed, never removed (see the top of this file)
+      if (this.jumpP) this.jumpP.root.visible = false;
       if (this.jumpP && je > 2) {
         this.jumpP.dispose();
         this.jumpP = null;
@@ -815,10 +887,19 @@ export class World3D {
     }
 
     // ---- recycle what isn't in range any more
+    let live: Set<string> | null = null;
     for (const [id, e] of this.objs) {
       if (!e.used) {
         e.o.visible = false;
-        if (!s.items.some((i) => i.id === id) && !s.rooms.some((r) => r.id === id) && !s.booths.some((x) => x.id === id) && id !== "exit" && !id.startsWith("decoy")) {
+        if (!live) {
+          live = this.ids;
+          live.clear();
+          for (const i of s.items) live.add(i.id);
+          for (const r of s.rooms) live.add(r.id);
+          for (const x of s.booths) live.add(x.id);
+        }
+        // gone from the game: take it out (its shapes and materials are shared, so nothing to free)
+        if (!live.has(id) && id !== "exit" && !id.startsWith("decoy")) {
           e.o.removeFromParent();
           this.objs.delete(id);
         }
@@ -870,16 +951,16 @@ export class World3D {
         this.depthMat.uniforms.tex.value = t;
       }
       const U = this.depthMat.uniforms;
-      U.cr.value.set(...d.cam.r);
-      U.cu.value.set(...d.cam.u);
-      U.cf.value.set(...d.cam.f);
+      U.cr.value.fromArray(d.cam.r);
+      U.cu.value.fromArray(d.cam.u);
+      U.cf.value.fromArray(d.cam.f);
       U.tanThen.value.set(d.cam.tanX, d.cam.tanY);
     }
     const now = poseOf(F.basis);
     const U = this.depthMat.uniforms;
-    U.r.value.set(...now.r);
-    U.u.value.set(...now.u);
-    U.f.value.set(...now.f);
+    U.r.value.fromArray(now.r);
+    U.u.value.fromArray(now.u);
+    U.f.value.fromArray(now.f);
     U.tanNow.value.set(now.tanX, now.tanY);
     const e = this.cam.projectionMatrix.elements;
     U.p22.value = e[10];
@@ -896,7 +977,19 @@ export class World3D {
     this.r.clear();
   }
 
+  private disposed = false;
   dispose() {
+    this.disposed = true;
+    for (const e of this.poopers.values()) e.p.dispose();
+    this.jumpP?.dispose();
+    this.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) m.geometry?.dispose(); // (the Poopers' shared shapes are already out of the scene)
+    });
+    for (const g of Object.values(this.geo)) g.dispose();
+    for (const m of Object.values(this.mat)) m.dispose();
+    this.scene.environment?.dispose();
+    this.depthTex?.dispose();
     this.r.dispose();
     this.r.forceContextLoss?.();
   }
