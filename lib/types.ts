@@ -33,9 +33,13 @@ export interface Booth {
 
 export type MonsterState = "away" | "roam" | "hunt" | "lit" | "lure" | "popped";
 
+/** What kind of party guest: the classic one, a fast clown, or a ghost that drifts through walls. */
+export type MonsterKind = "guest" | "clown" | "ghost";
+
 export interface Monster {
   id: string;
   name: string;
+  kind: MonsterKind;
   tint: string;
   x: number;
   y: number;

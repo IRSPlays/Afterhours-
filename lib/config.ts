@@ -1,5 +1,7 @@
 // Tunable game constants. Distances are metres, times are seconds.
 
+import type { MonsterKind } from "./types";
+
 export const PICK_R = 5.5; // GPS is ±5 m, so pickups are generous
 export const ROOM_R = 6.5;
 export const BOOTH_R = 6.5;
@@ -59,3 +61,10 @@ export const DEFAULT_SETTINGS: Settings = { layout: "map", radius: 15, monsters:
 export const PLAYER_COLORS = ["#7fd8ff", "#ffb347", "#c39bff", "#7dffa8"];
 export const GUEST_TINTS = ["#ff4fa3", "#3fd0ff", "#ffd23f", "#9b6bff", "#ff7a3f"];
 export const GUEST_NAMES = ["THE HOST", "THE PARTY POOPER", "THE TWINS", "THE BIRTHDAY BOY", "PLUS-ONE"];
+/** The kinds of guest, in the order they appear: with two guests you get a classic one and a ghost. */
+export const GUEST_KINDS: MonsterKind[] = ["guest", "ghost", "clown", "guest", "ghost"];
+/** Names for the clowns and ghosts, one each (the game finds a guest by its name). */
+export const KIND_NAMES: Record<Exclude<MonsterKind, "guest">, string[]> = {
+  clown: ["THE CLOWN", "THE SAD CLOWN", "THE JOKER", "THE TUMBLER", "THE RINGMASTER"],
+  ghost: ["THE GHOST", "THE WHITE SHEET", "THE GREY LADY", "THE LITTLE GHOST", "THE SHADE"],
+};

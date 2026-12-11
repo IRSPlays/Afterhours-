@@ -16,6 +16,7 @@ import { poseOf, type DepthFrame } from "./camdepth";
 import type { GameState } from "./types";
 import { Pooper, pooperKit } from "./pooper";
 import { perf, RES_K } from "./perf";
+import { ghostAlpha } from "./ghost";
 
 export interface Frame3D {
   basis: CamBasis;
@@ -255,6 +256,8 @@ export class World3D {
   private coins: THREE.InstancedMesh;
   private coinShadows: THREE.InstancedMesh;
   private poopers = new Map<string, { p: Pooper; seen: number; px: number; py: number }>();
+  /** ghosts: a see-through sheet each (their own material, so each can fade by itself) */
+  private ghosts = new Map<string, { g: THREE.Group; mat: THREE.MeshBasicMaterial; eyes: THREE.MeshBasicMaterial }>();
   private depthTex: THREE.DataTexture | null = null;
   private depthAt = -1;
   private depthMat = new THREE.ShaderMaterial({
@@ -300,6 +303,7 @@ export class World3D {
   private skyDay = new THREE.Color("#fff3d1");
   private skyDark = new THREE.Color("#4a5a80");
   private ids = new Set<string>();
+  private fwdV = new THREE.Vector3();
 
   static create(canvas: HTMLCanvasElement, low: boolean): World3D | null {
     try {
@@ -434,6 +438,9 @@ export class World3D {
     const warm = new THREE.Group();
     const p = new Pooper("#ff4fa3", 1, this.low);
     warm.add(p.root, this.makeBattery(), this.makeTicket(), this.makeDoor(), this.makeBooth(), this.makeExit(), this.makePopper());
+    // the ghost's see-through materials (their own shader, so they must be built now too)
+    warm.add(new THREE.Mesh(this.ghostBody(), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false })));
+    warm.add(new THREE.Mesh(this.g("ghostEye", () => new THREE.SphereGeometry(0.06, 8, 6)), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false })));
     warm.visible = false; // compiled, never drawn
     this.scene.add(warm);
     const blur = this.blurScene;
@@ -797,6 +804,7 @@ export class World3D {
     let nearest: Pooper | null = null;
     let nearD = 1e9;
     if (s.phase === "dark") {
+      const fwd = this.cam.getWorldDirection(this.fwdV);
       for (const mo of s.monsters) {
         if (mo.state === "popped" || mo.state === "away") continue;
         const at = F.shown(mo.id) ?? mo;
@@ -804,6 +812,10 @@ export class World3D {
         const d = Math.hypot(x, z);
         if (d > 40) continue;
         seen.add(mo.id);
+        if (mo.kind === "ghost") {
+          this.placeGhost(mo.id, mo.tint, x, z, at.z ?? 0, d, t, F, fwd);
+          continue;
+        }
         let e = this.poopers.get(mo.id);
         if (!e) {
           const p = new Pooper(mo.tint, mo.id.charCodeAt(1) || 1, this.low);
@@ -851,6 +863,15 @@ export class World3D {
           e.p.dispose();
           this.poopers.delete(id);
         }
+      }
+    }
+
+    for (const [id, gh] of this.ghosts) {
+      if (!seen.has(id)) {
+        gh.g.removeFromParent();
+        gh.mat.dispose();
+        gh.eyes.dispose();
+        this.ghosts.delete(id);
       }
     }
 
@@ -930,6 +951,52 @@ export class World3D {
     this.r.render(this.scene, this.cam);
   }
 
+  /**
+   * A ghost: a pale see-through sheet with two eye holes, floating a little. Visible exactly where the 2D
+   * drawing shows it (lib/ghost.ts): in the flashlight beam, or a faint shiver up close.
+   */
+  /** the ghost's sheet: a bell shape, turned on a lathe (shared by every ghost) */
+  private ghostBody() {
+    return this.g("ghostBody", () => new THREE.LatheGeometry(new THREE.SplineCurve([
+      new THREE.Vector2(0.001, 0), new THREE.Vector2(0.3, 0.02), new THREE.Vector2(0.33, 0.35),
+      new THREE.Vector2(0.3, 0.7), new THREE.Vector2(0.2, 0.92), new THREE.Vector2(0.001, 1.02),
+    ]).getPoints(16), this.low ? 12 : 20));
+  }
+
+  private placeGhost(id: string, tint: string, x: number, z: number, y: number, d: number, t: number, F: Frame3D, fwd: THREE.Vector3) {
+    let e = this.ghosts.get(id);
+    if (!e) {
+      const g = new THREE.Group();
+      const mat = new THREE.MeshBasicMaterial({ color: "#e8f0ff", transparent: true, opacity: 0, depthWrite: false });
+      const eyeMat = new THREE.MeshBasicMaterial({ color: "#141828", transparent: true, opacity: 0, depthWrite: false });
+      const body = new THREE.Mesh(this.ghostBody(), mat);
+      body.scale.set(1, 1, 0.8);
+      g.add(body);
+      for (const ex of [-0.12, 0.12]) {
+        const eye = new THREE.Mesh(this.g("ghostEye", () => new THREE.SphereGeometry(0.06, 8, 6)), eyeMat);
+        eye.position.set(ex, 0.74, 0.22);
+        eye.scale.set(1, 1.4, 0.5);
+        g.add(eye);
+      }
+      this.scene.add(g);
+      e = { g, mat, eyes: eyeMat };
+      this.ghosts.set(id, e);
+    }
+    const { g, mat, eyes } = e;
+    g.visible = true;
+    g.position.set(x, y + 0.2 + Math.sin(t * 1.6 + id.length) * 0.08, z);
+    // face the camera, a little sway
+    g.rotation.y = Math.atan2(-x, -z) + Math.sin(t * 0.9 + id.length) * 0.15;
+    const rel = (Math.acos(Math.max(-1, Math.min(1, (x * fwd.x + z * fwd.z) / Math.max(1e-6, Math.hypot(x, z) * Math.hypot(fwd.x, fwd.z))))) * 180) / Math.PI;
+    const reach = 24 * Math.max(scaleOf(F.s.settings.radius), 0.5);
+    const a = ghostAlpha(true, F.flashOn, rel, d, reach) * (0.85 + 0.15 * Math.sin(t * 7 + id.length));
+    mat.opacity = a * 0.85;
+    eyes.opacity = a;
+    g.visible = a > 0.01;
+    // tint: a faint colour of the guest's own, so you can still tell them apart
+    mat.color.set("#e8f0ff").lerp(new THREE.Color(tint), 0.12);
+  }
+
   private updateDepth(F: Frame3D) {
     const d = F.depth;
     // nothing fresh, or the jumpscare (it's right in your face: never cut it)
@@ -986,6 +1053,10 @@ export class World3D {
       const m = o as THREE.Mesh;
       if (m.isMesh) m.geometry?.dispose(); // (the Poopers' shared shapes are already out of the scene)
     });
+    for (const gh of this.ghosts.values()) {
+      gh.mat.dispose();
+      gh.eyes.dispose();
+    }
     for (const g of Object.values(this.geo)) g.dispose();
     for (const m of Object.values(this.mat)) m.dispose();
     this.scene.environment?.dispose();

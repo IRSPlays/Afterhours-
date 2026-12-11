@@ -284,8 +284,9 @@ function stepMonster(s: GameState, m: Monster, dt: number) {
 
   const speedUp = Math.min(0.45, (s.blackouts - 1) * 0.12);
   // in small areas guests slow down, but not proportionally: they must still be scary
-  const huntSpeed = (0.8 + speedUp) * Math.sqrt(k);
-  const roamSpeed = 0.5 * Math.sqrt(k);
+  // clowns run faster when they're after someone; ghosts drift at guest speed
+  const huntSpeed = (0.8 + speedUp) * Math.sqrt(k) * (m.kind === "clown" ? 1.35 : 1);
+  const roamSpeed = 0.5 * Math.sqrt(k) * (m.kind === "clown" ? 1.2 : 1);
 
   // Party poppers lure every guest nearby.
   const decoy = s.decoys.find((d) => dist(d, m) < 50 * k);
@@ -344,7 +345,8 @@ function stepMonster(s: GameState, m: Monster, dt: number) {
   if (goal) {
     // follow a route along the walked paths (around tables and structures), not a straight line
     const keepouts = s.rooms.filter((r) => r.unlocked).map((r) => ({ x: r.x, y: r.y, r: (ROOM_R + 1.5) * k }));
-    const to = steer(m.id, m, goal, s.crumbs, keepouts, s.t);
+    // a ghost goes straight through walls and tables; everyone else keeps to the walked paths
+    const to = m.kind === "ghost" ? goal : steer(m.id, m, goal, s.crumbs, keepouts, s.t);
     const next = moveToward(m, to, speed * dt);
     if (dist(m, to) > 0.05) m.facing = bearing(m, to);
     m.x = next.x;

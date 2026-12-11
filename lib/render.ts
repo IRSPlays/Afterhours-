@@ -7,6 +7,7 @@ import { angleDiff, bearing, dist, type Vec } from "./geo";
 import type { GameState, Monster } from "./types";
 import { perf } from "./perf";
 import { basisProjector, gyroBasis } from "./camera";
+import { ghostAlpha } from "./ghost";
 
 export interface Particle {
   x: number; y: number; vx: number; vy: number; life: number; max: number;
@@ -380,6 +381,37 @@ function drawExit(v: View, x: number, y: number, s: number, t: number, d: number
 
 export interface GuestLook {
   t: number; l: number; lit: number; grab: number; hunting: boolean; moving: boolean; tint: string; seed: number;
+}
+
+/** A ghost: a white sheet with eye holes, hem that flutters, drawn see-through (alpha set by the caller). */
+export function drawGhost(ctx: CanvasRenderingContext2D, x: number, baseY: number, H: number, o: { t: number; hunting: boolean; seed: number; l: number }) {
+  const bob = Math.sin(o.t * (o.hunting ? 5 : 2.2) + o.seed) * H * 0.03;
+  const top = baseY - H * 0.92 + bob;
+  const w = H * 0.3;
+  ctx.save();
+  ctx.translate(x, top);
+  ctx.fillStyle = `rgba(232, 240, 255, ${0.55 + o.l * 0.4})`;
+  ctx.shadowColor = "rgba(150, 200, 255, 0.8)";
+  ctx.shadowBlur = o.hunting ? 18 : 10;
+  ctx.beginPath();
+  ctx.arc(0, w * 0.9, w, Math.PI, 0); // the head and shoulders
+  const hem = H * 0.92 - w * 0.9;
+  ctx.lineTo(w, hem);
+  for (let i = 0; i < 5; i++) {
+    const fx = w - ((i + 1) * 2 * w) / 5;
+    const wave = Math.sin(o.t * 6 + i * 1.7 + o.seed) * H * 0.025;
+    ctx.quadraticCurveTo(fx + w / 5, hem + H * 0.09 + wave, fx, hem);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = "rgba(20, 24, 40, 0.85)"; // eye holes
+  for (const ex of [-w * 0.38, w * 0.38]) {
+    ctx.beginPath();
+    ctx.ellipse(ex, w * 0.95, w * 0.14, w * 0.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 /**
@@ -816,6 +848,16 @@ export function drawWorld(v: View) {
         draw: () => {
           if (v.three) return;
           ctx.save();
+          if (m.kind === "ghost") {
+            // only in the beam (or a faint shiver up close): the rest of the time it's not there
+            const ga = ghostAlpha(v.dark, v.flashOn, p.rel, p.d, 24 * Math.max(scaleOf(s.settings.radius), 0.5)) * fade(p.d);
+            if (ga > 0.01) {
+              ctx.globalAlpha = ga;
+              drawGhost(ctx, p.x, p.y, p.size, { t, hunting: m.state === "hunt", seed: m.id.charCodeAt(1), l });
+            }
+            ctx.restore();
+            return;
+          }
           ctx.globalAlpha = fade(p.d);
           drawGuest(ctx, p.x, p.y, p.size, {
             t, l: Math.max(l, m.state === "lit" ? 0.9 : 0), lit: m.lit / POP_TIME, grab: m.grab / GRAB_TIME,

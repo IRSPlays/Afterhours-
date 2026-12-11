@@ -1,4 +1,4 @@
-import { GUEST_NAMES, GUEST_TINTS, scaleOf, type Settings } from "./config";
+import { GUEST_KINDS, GUEST_NAMES, GUEST_TINTS, KIND_NAMES, scaleOf, type Settings } from "./config";
 import { dist, type Vec } from "./geo";
 import { mulberry32, range, type Rng } from "./rng";
 import type { Booth, Crumb, Item, Monster, Room } from "./types";
@@ -120,10 +120,16 @@ export function edgeSpot(R: number, avoid: Vec[], minR = 0.75): Vec {
   return best;
 }
 
+function kindName(i: number): string {
+  const k = GUEST_KINDS[i % GUEST_KINDS.length];
+  return k === "guest" ? GUEST_NAMES[i % GUEST_NAMES.length] : KIND_NAMES[k][i % 5];
+}
+
 export function makeMonsters(count: number): Monster[] {
   return Array.from({ length: count }, (_, i) => ({
     id: `m${i}`,
-    name: GUEST_NAMES[i % GUEST_NAMES.length],
+    kind: GUEST_KINDS[i % GUEST_KINDS.length],
+    name: kindName(i),
     tint: GUEST_TINTS[i % GUEST_TINTS.length],
     x: 0,
     y: 0,
