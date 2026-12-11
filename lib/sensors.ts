@@ -22,6 +22,15 @@ export type Lens = "wide" | "normal" | "tele";
 /** Half the field of view across the picture's long side, degrees (typical phone lenses). */
 export const LENS_HALF: Record<Lens, number> = { wide: 52, normal: 34, tele: 15 };
 
+/**
+ * Like the phone camera app's modes. A website can't open those modes, but it can ask for the same kind
+ * of picture:
+ *  - video: 16:9, held at 24-30 fps. In a dim room most phones let the preview drop to ~15 fps to keep it
+ *    bright, which makes the camera feel laggy; video mode asks the camera not to.
+ *  - photo: the full 4:3 sensor (taller view), and the camera may slow down in the dark to stay bright.
+ */
+export type CamMode = "video" | "photo";
+
 export interface BackCamera {
   id: string;
   label: string;
@@ -55,6 +64,8 @@ export class Sensors {
   /** the chosen back camera (null = let the browser pick) and what lens each camera is */
   camId: string | null = load<string | null>("ah-cam", null);
   private lensOf: Record<string, Lens> = load<Record<string, Lens>>("ah-lens", {});
+  /** VIDEO or PHOTO style camera picture (see CamMode) */
+  camMode: CamMode = load<CamMode>("ah-cammode", "video") === "photo" ? "photo" : "video";
   /** label of the camera in use (for the lens guess) */
   private camLabel = "";
   stream: MediaStream | null = null;
@@ -205,11 +216,16 @@ export class Sensors {
     try {
       // The picture is only a backdrop: LOW asks for a small, 24 fps feed, which the camera
       // and the GPU handle far more cheaply. Never more than 30 fps (some phones default to 60).
-      const ask = (id: string | null) =>
-        navigator.mediaDevices.getUserMedia({
-          video: { ...(id ? { deviceId: { exact: id } } : { facingMode: { ideal: "environment" } }), ...this.camSize() },
-          audio: false,
-        });
+      const ask = async (id: string | null) => {
+        const where = id ? { deviceId: { exact: id } } : { facingMode: { ideal: "environment" } };
+        try {
+          return await navigator.mediaDevices.getUserMedia({ video: { ...where, ...this.camSize() }, audio: false });
+        } catch (e) {
+          // a camera that can't promise video mode's steady frame rate: ask again without that promise
+          if ((e as Error).name !== "OverconstrainedError") throw e;
+          return navigator.mediaDevices.getUserMedia({ video: { ...where, ...this.camSize(false) }, audio: false });
+        }
+      };
       try {
         this.stream = await ask(this.camId);
       } catch (e) {
@@ -345,15 +361,30 @@ export class Sensors {
   }
 
   /** Release the camera (WebXR needs it for itself). */
-  /** Camera size for the chosen resolution; LOW graphics also lowers the frame rate. */
-  private camSize() {
+  /**
+   * Camera size and frame rate for the chosen resolution and camera mode. LOW graphics asks for fewer
+   * frames. `steady` = video mode's minimum frame rate (left out if the camera can't promise it).
+   */
+  private camSize(steady = true): MediaTrackConstraints {
     const [w, h] = RES_CAM[perf.res];
-    return { width: { ideal: w }, height: { ideal: h }, frameRate: perf.low ? { ideal: 20, max: 24 } : { ideal: 30, max: 30 } };
+    if (this.camMode === "photo") {
+      // the full 4:3 sensor, same height as the video picture
+      return { width: { ideal: Math.round((h * 4) / 3) }, height: { ideal: h }, aspectRatio: { ideal: 4 / 3 }, frameRate: perf.low ? { ideal: 20, max: 24 } : { ideal: 30, max: 30 } };
+    }
+    const fps = perf.low ? { ideal: 24, max: 24 } : { ideal: 30, max: 30 };
+    return { width: { ideal: w }, height: { ideal: h }, aspectRatio: { ideal: 16 / 9 }, frameRate: steady ? { ...fps, min: perf.low ? 20 : 24 } : fps };
   }
 
-  /** Apply a new resolution choice to the running camera (no restart needed). */
+  /** Apply a new resolution choice or camera mode to the running camera (no restart needed). */
   applyRes() {
-    this.track?.applyConstraints(this.camSize()).catch(() => {});
+    const t = this.track;
+    t?.applyConstraints(this.camSize()).catch(() => t.applyConstraints(this.camSize(false)).catch(() => {}));
+  }
+
+  setCamMode(m: CamMode) {
+    this.camMode = m;
+    save("ah-cammode", m);
+    this.applyRes();
   }
 
   /** The back cameras this phone lets the browser use (names only show once the camera is allowed). */

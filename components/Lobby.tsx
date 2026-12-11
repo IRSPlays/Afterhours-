@@ -6,7 +6,7 @@ import { PACES, type MoveMode, type PaceKey } from "@/lib/config";
 import { useWakeLock } from "@/lib/wakelock";
 import { perf, setLow, setRes, type Res } from "@/lib/perf";
 import { iceServers } from "@/lib/net";
-import type { BackCamera, Lens, Sensors } from "@/lib/sensors";
+import type { BackCamera, CamMode, Lens, Sensors } from "@/lib/sensors";
 import { Session } from "@/lib/session";
 import { cleanName, defaultMapName, deleteMap, listMaps, renameMap, type SavedMap } from "@/lib/maps";
 
@@ -71,6 +71,7 @@ function CameraPicker({ sensors, sound }: { sensors: Sensors; sound: Sound }) {
   const [sel, setSel] = useState<string | null>(sensors.camId);
   const [lens, setLensState] = useState<Lens>("normal");
   const [live, setLive] = useState(false);
+  const [mode, setMode] = useState<CamMode>(sensors.camMode);
   const pv = useRef<HTMLVideoElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -151,6 +152,20 @@ function CameraPicker({ sensors, sound }: { sensors: Sensors; sound: Sound }) {
           </p>
         </>
       )}
+      <label>CAMERA MODE</label>
+      <Seg
+        value={mode}
+        options={[["video", "VIDEO"], ["photo", "PHOTO"]]}
+        onChange={(v) => {
+          sound.click();
+          sensors.setCamMode(v);
+          setMode(v);
+        }}
+      />
+      <p className="tiny">
+        VIDEO keeps the camera smooth (steady 24–30 fps, widescreen) · PHOTO shows the taller full picture and is brighter in the
+        dark, but can get choppy in dim rooms.
+      </p>
     </div>
   );
 }

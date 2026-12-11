@@ -1474,6 +1474,27 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
                 ))}
               </div>
             </div>
+            {sensors.stream && (
+              <div className="field">
+                <label>CAMERA MODE · VIDEO = SMOOTH · PHOTO = TALLER, BRIGHTER</label>
+                <div className="seg">
+                  {([["video", "VIDEO"], ["photo", "PHOTO"]] as const).map(([v, l]) => (
+                    <button
+                      key={v}
+                      className={sensors.camMode === v ? "on" : ""}
+                      onClick={() => {
+                        sensors.setCamMode(v);
+                        sound.click();
+                        setPaused(false);
+                        setTimeout(() => setPaused(true));
+                      }}
+                    >
+                      {l}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="field">
               <label>
                 HIDE MONSTERS BEHIND WALLS ·{" "}
