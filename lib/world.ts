@@ -1,4 +1,5 @@
-import { GUEST_KINDS, GUEST_NAMES, GUEST_TINTS, KIND_NAMES, scaleOf, type Settings } from "./config";
+import { GUEST_TINTS, scaleOf, type Settings } from "./config";
+import { KIND_NAMES, levelOf } from "./levels";
 import { dist, type Vec } from "./geo";
 import { mulberry32, range, type Rng } from "./rng";
 import type { Booth, Crumb, Item, Monster, Room } from "./types";
@@ -120,16 +121,13 @@ export function edgeSpot(R: number, avoid: Vec[], minR = 0.75): Vec {
   return best;
 }
 
-function kindName(i: number): string {
-  const k = GUEST_KINDS[i % GUEST_KINDS.length];
-  return k === "guest" ? GUEST_NAMES[i % GUEST_NAMES.length] : KIND_NAMES[k][i % 5];
-}
-
-export function makeMonsters(count: number): Monster[] {
-  return Array.from({ length: count }, (_, i) => ({
-    id: `m${i}`,
-    kind: GUEST_KINDS[i % GUEST_KINDS.length],
-    name: kindName(i),
+/** The level's monsters. `count` is the lobby's choice; Level 4 always has at least one Runner. */
+export function makeMonsters(count: number, level = 3): Monster[] {
+  const kinds = levelOf(level).monsters;
+  return Array.from({ length: Math.max(1, count) }, (_, i) => ({
+    id: `m${level}_${i}`,
+    kind: kinds[i % kinds.length],
+    name: KIND_NAMES[kinds[i % kinds.length]][i % 5],
     tint: GUEST_TINTS[i % GUEST_TINTS.length],
     x: 0,
     y: 0,
@@ -179,12 +177,26 @@ export function nearestZ(crumbs: Crumb[], p: Vec) {
 }
 
 /** Build the level only on spots people actually walked, so everything is reachable. */
-export function generateFromCrumbs(crumbs: Crumb[], seed: number): World & { radius: number } {
+/** Hiding rooms per level (a locked door you buy open; monsters can't come in). */
+const LEVEL_ROOMS = [
+  ["MAINTENANCE", "VENT ROOM", "BOILER ROOM"],
+  ["DRY ALCOVE", "OLD CAMP", "LAMP ROOM"],
+  ["ATTENDANT BOOTH", "STAIRWELL", "LIFT LOBBY"],
+  ["STAFF ROOM", "FIRST AID", "LOST & FOUND"],
+  ["SAFE ROOM", "PANIC ROOM", "CLOSET"],
+];
+
+/**
+ * Build a level only on spots people actually walked, so everything is reachable.
+ * `level`: which level's furniture (prize booths on Level 3, pay machines on Level 2). `lift`: kept clear.
+ */
+export function generateFromCrumbs(crumbs: Crumb[], seed: number, level = 3, need = 3, lift?: Vec): World & { radius: number } {
+  const L = levelOf(level);
   const rng = mulberry32(seed);
   const pts = crumbs.map(asP);
   const radius = Math.max(6, Math.min(90, Math.max(...pts.map((p) => Math.hypot(p.x, p.y))) + 2));
   const used = new Set<number>();
-  const taken: Vec[] = [{ x: 0, y: 0 }];
+  const taken: Vec[] = [{ x: 0, y: 0 }, ...(lift ? [lift] : [])];
   const items: Item[] = [];
   let n = 0;
   const id = (p: string) => `${p}${n++}`;
@@ -226,12 +238,20 @@ export function generateFromCrumbs(crumbs: Crumb[], seed: number): World & { rad
     const ri = far(radius * 0.6, radius * 0.3);
     if (ri < 0) break;
     const p = claim(ri);
-    rooms.push({ id: id("r"), name: ["STAFF ROOM", "FIRST AID", "LOST & FOUND"][i], ...p, cost: i === 0 ? 4 : 6, unlocked: false });
+    rooms.push({ id: id("r"), name: LEVEL_ROOMS[L.n][i], ...p, cost: i === 0 ? 4 : 6, unlocked: false });
   }
   const booths: Booth[] = [];
-  for (let i = 0; i < (radius >= 12 ? 2 : 1); i++) {
-    const bi = far(radius * 0.5, radius * 0.2);
-    if (bi >= 0) booths.push({ id: id("b"), ...claim(bi) });
+  if (L.rule === "party") {
+    for (let i = 0; i < (radius >= 12 ? 2 : 1); i++) {
+      const bi = far(radius * 0.5, radius * 0.2);
+      if (bi >= 0) booths.push({ id: id("b"), ...claim(bi) });
+    }
+  } else if (L.rule === "machines") {
+    // one pay machine per ticket needed, plus a spare, spread apart
+    for (let i = 0; i < need + 1; i++) {
+      const bi = far(radius * 0.4, radius * 0.25);
+      if (bi >= 0) booths.push({ id: id("b"), kind: "pay", ...claim(bi) });
+    }
   }
   // Survival items first, so a small map still gets them.
   const place = (kind: Item["kind"], gap: number, avoid: number) => {

@@ -762,6 +762,8 @@ export function drawWorld(v: View) {
   // (with the 3D layer on, coins, batteries, tickets, doors, booths, the exit, poppers and guests are all drawn
   // there: skip them here entirely, not just their drawing)
   for (const it of v.three ? [] : s.items) {
+    // a crystal only shows itself while your flashlight is off
+    if (it.kind === "crystal" && v.flashOn) continue;
     const big = it.kind === "bigcoin";
     const h = it.kind === "ticket" ? 0.9 : it.kind === "battery" ? 0.55 : big ? 0.6 : 0.42;
     const p = project(v, it, h);
@@ -785,6 +787,9 @@ export function drawWorld(v: View) {
           const bw = Math.max(6, p.size * 0.5);
           ctx.fillRect(p.x - bw / 2, 0, bw, p.y);
           drawTicket(ctx, p.x, p.y, Math.max(p.size, 26), t);
+        } else if (it.kind === "piece" || it.kind === "crystal") {
+          ctx.globalAlpha *= it.kind === "crystal" ? 0.6 + 0.4 * Math.sin(t * 3) : 1;
+          drawTicket(ctx, p.x, p.y, Math.max(p.size * 0.7, 16), t);
         } else if (it.kind === "battery") drawBattery(ctx, p.x, p.y, Math.max(p.size, 12), t, l);
         else drawCoin(ctx, p.x, p.y, Math.max(p.size, 9), t, l, big);
         ctx.restore();
@@ -1079,12 +1084,16 @@ export function drawRadar(v: View, o?: { ctx: CanvasRenderingContext2D; cx: numb
 
   for (const it of s.items) {
     const d = dist(v.me, it);
+    // pieces and crystals aren't on the tracker: you find them by the hum and in the dark
+    if (it.kind === "piece" || it.kind === "crystal") continue;
     if (it.kind === "ticket") dot(it.x, it.y, "#ffd54a", 4 + Math.sin(t * 6), "dot");
     else if (it.kind === "battery" && d < range) dot(it.x, it.y, "#5dff9b", 2.5);
     else if (d < range / 2) dot(it.x, it.y, "#f5c518", 2);
   }
   for (const r of s.rooms) dot(r.x, r.y, r.unlocked ? "#ffcf6e" : "#a89a72", 3.5, "sq");
-  for (const b of s.booths) dot(b.x, b.y, "#ff6b81", 3.5, "sq");
+  for (const b of s.booths) if (!b.used) dot(b.x, b.y, b.kind === "pay" ? "#ffb347" : "#ff6b81", 3.5, "sq");
+  // the Lift, always: home
+  if (s.lift && s.phase !== "mapping") dot(s.lift.x, s.lift.y, s.exit ? "#4dff88" : "#8a8a8a", 4.5, "sq");
   if (s.exit) dot(s.exit.x, s.exit.y, "#4dff88", 5 + Math.sin(t * 5), "sq");
   for (const pl of Object.values(s.players)) if (pl.id !== v.myId) dot(pl.x, pl.y, pl.down ? "#ff4fa3" : pl.color, 4, "tri");
   if (s.phase === "dark") {

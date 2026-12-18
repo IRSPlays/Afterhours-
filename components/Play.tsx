@@ -10,8 +10,10 @@ import { basisProjector, gyroBasis, headingBasis } from "@/lib/camera";
 import type { World3D } from "@/lib/world3d";
 import { LENS_HALF, type Sensors } from "@/lib/sensors";
 import type { Session } from "@/lib/session";
-import { availableAction, MAX_CRUMBS, MIN_CRUMBS } from "@/lib/sim";
-import type { GameEvent, GameState, Phase } from "@/lib/types";
+import { availableAction, LIFT_TIME, MAX_CRUMBS, MIN_CRUMBS, startLevel } from "@/lib/sim";
+import { levelOf, LEVELS } from "@/lib/levels";
+import { mic, micLevel, startMic, stopMic } from "@/lib/mic";
+import type { GameEvent, GameState, MonsterKind, Phase } from "@/lib/types";
 import { enableSensors } from "./Lobby";
 import { XRTracker, xrSupported } from "@/lib/xr";
 import { occlusion } from "@/lib/occlusion";
@@ -61,6 +63,11 @@ interface Hud {
   /** motion tracker range (m) and how many guests are on it */
   range: number;
   contacts: number;
+  /** the level being played, and seconds left in the Lift ride */
+  level: number;
+  liftLeft: number;
+  /** Level 4: seconds until the ticket runs off */
+  due: number | null;
 }
 
 interface Card { id: number; kind: string; title: string; sub?: string; tag?: string; dur: number }
@@ -136,9 +143,30 @@ const PA: Record<Phase, string> = {
   lights: "PA: “The park closes soon. Please enjoy the rides.”",
   flicker: "PA: “Pl— please rema— calm. The p—wer is fine.”",
   dark: "ATTENTION GUESTS. THE PARTY IS STARTING =)",
+  lift: "♪ ♫ ♪ ♫ ♪ (lift music) ♪ ♫ ♪",
   won: "PA: “Thank you for visiting. Come back soon =)”",
   lost: "PA: “Everyone is having FUN =)”",
 };
+
+/** The Lift ride between levels: doors shut, the floor counter rolls, the car shakes, music plays. */
+function LiftRide({ level, left }: { level: number; left: number }) {
+  const total = LIFT_TIME;
+  const k = 1 - left / total; // 0 → 1 through the ride
+  const next = Math.min(LEVELS.length - 1, level + 1);
+  // the counter shows garbage floors on the way up, then lands
+  const shown = k > 0.8 ? String(next) : k < 0.12 ? String(level) : ["?", "█", String(level), "−1", "∞", "=)", "!"][Math.floor(k * 37) % 7];
+  return (
+    <div className="lift-ride" style={{ ["--c" as string]: Math.min(1, k / 0.12, (1 - k) / 0.08).toFixed(3) }}>
+      <div className="lift-door l" />
+      <div className="lift-door r" />
+      <div className="lift-panel">
+        <div className="lift-floor">{shown}</div>
+        <div className="lift-arrow">▲</div>
+        <div className="lift-name">{k > 0.8 ? LEVELS[next].name : "GOING UP"}</div>
+      </div>
+    </div>
+  );
+}
 
 /** Garble a digit now and then when something is close: the pager is not built for this. */
 const glitchText = (t: string, on: boolean) => (on && Math.random() < 0.25 ? t.replace(/\d/, "█") : t);
@@ -320,11 +348,11 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
   const [bump, setBump] = useState(0);
 
   const flash = useRef(false);
-  const local = useRef({ x: 0, y: 0, z: 0, simHeading: 0, joy: { x: 0, y: 0 }, gpsSeen: -1, distSeen: -1, tx: 0, ty: 0, keys: new Set<string>(), pfOn: false, drift: 0, lastT: -1, lastTAt: 0, hunters: new Set<string>() });
+  const local = useRef({ x: 0, y: 0, z: 0, simHeading: 0, joy: { x: 0, y: 0 }, gpsSeen: -1, distSeen: -1, tx: 0, ty: 0, keys: new Set<string>(), pfOn: false, drift: 0, lastT: -1, lastTAt: 0, hunters: new Set<string>(), sx: 0, sy: 0, run: 0, slowAt: 0 });
   const pf = useRef(new PathFilter());
   const calSrc = useRef<"gyro" | "compass" | "sim" | null>(null);
   const particles = useRef<Particle[]>([]);
-  const jump = useRef<{ at: number; tint: string } | null>(null);
+  const jump = useRef<{ at: number; tint: string; kind?: MonsterKind } | null>(null);
   const timing = useRef({ note: 0, beat: 0, ping: 0, buzz: 0 });
   const view = useRef<{ w: number; h: number; heading: number; pitch: number }>({ w: 400, h: 800, heading: 0, pitch: 0 });
   const fonts = useRef<Fonts>({ hud: "monospace", type: "monospace", display: "sans-serif", party: "cursive" });
@@ -386,7 +414,8 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
         case "ticket": {
           sound.ticket();
           const need = s?.settings.tickets ?? 3;
-          showCard({ kind: "ticket", tag: "ADMIT ONE", title: `TICKET ${e.n}/${need}`, sub: mine ? "You found a golden ticket." : `${who} found a golden ticket.`, dur: 3.2 });
+          const word = levelOf(s?.level).ticket;
+          showCard({ kind: "ticket", tag: "ADMIT ONE", title: `${word} ${e.n}/${need}`, sub: mine ? `You found a golden ${word.toLowerCase()}.` : `${who} found a golden ${word.toLowerCase()}.`, dur: 3.2 });
           burstConfetti(P, view.current.w / 2, view.current.h * 0.45, 70, 10);
           vibrate([60, 40, 60]);
           break;
@@ -405,7 +434,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
         case "down":
           if (mine) {
             const m = s?.monsters.find((mm) => mm.name === e.text);
-            jump.current = { at: performance.now() / 1000, tint: m?.tint ?? "#ff4fa3" };
+            jump.current = { at: performance.now() / 1000, tint: m?.tint ?? "#ff4fa3", kind: m?.kind };
             sound.caught();
             setShake(1);
             setTimeout(() => setShake(0), 550);
@@ -441,18 +470,26 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           break;
         case "popper":
           sound.popper();
-          toast(mine ? "POPPER THROWN · THEY'LL FOLLOW IT" : `${who} THREW A POPPER`, "#ff9fd0");
+          {
+            const lure = levelOf(s?.level).lure;
+            toast(mine ? `${lure} THROWN · THEY'LL FOLLOW IT` : `${who} USED A ${lure}`, "#ff9fd0");
+          }
           break;
         case "flicker":
           sound.flicker();
-          sound.say("Attention, guests. The park is now closing.");
-          showCard({ kind: "warn", tag: "⚠ WARNING", title: "POWER UNSTABLE", sub: "The lights are failing. Get to somewhere safe.", dur: 3.4 });
+          if (levelOf(s?.level).cycle) sound.say("Attention, guests. The park is now closing.");
+          showCard({ kind: "warn", tag: "⚠ WARNING", title: "POWER UNSTABLE", sub: levelOf(s?.level).cycle ? "The lights are failing. Get to somewhere safe." : "The lights are going. Whatever lives here is waking up.", dur: 3.4 });
           vibrate([100, 60, 100]);
           break;
         case "blackout":
           sound.blackout();
-          setTimeout(() => sound.say("Lights out. Enjoy the party."), 1800);
-          showCard({ kind: "blackout", tag: `BLACKOUT #${e.n}`, title: "LIGHTS OUT", sub: `They come out in the dark. ${e.text ? e.text + " somewhere in the park." : ""}`, dur: 4.2 });
+          {
+            const L = levelOf(s?.level);
+            if (L.cycle) {
+              setTimeout(() => sound.say("Lights out. Enjoy the party."), 1800);
+              showCard({ kind: "blackout", tag: `BLACKOUT #${e.n}`, title: "LIGHTS OUT", sub: `They come out in the dark. ${e.text ? e.text + " somewhere in the park." : ""}`, dur: 4.2 });
+            } else showCard({ kind: "blackout", tag: `LEVEL ${L.n} · ${L.name}`, title: L.n === 4 ? "RUN" : "LIGHTS OUT", sub: e.text ?? "", dur: 4.2 });
+          }
           vibrate([400, 100, 200]);
           break;
         case "lightson":
@@ -467,7 +504,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           break;
         case "exitopen":
           sound.win();
-          showCard({ kind: "exit", tag: "ALL TICKETS FOUND", title: "EXIT OPEN", sub: "Find the green light. Everyone still standing must reach it together.", dur: 4 });
+          showCard({ kind: "exit", tag: `ALL ${levelOf(s?.level).ticket}S FOUND`, title: e.text ?? "THE LIFT IS OPEN", sub: "Go back to the Lift. Everyone still standing must be inside it together.", dur: 4.5 });
           break;
         case "roomkick":
           if (mine) {
@@ -477,6 +514,35 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           break;
         case "safe":
           if (mine) toast(`SAFE · ${e.text} · ${ROOM_MAX}s`, "#ffcf6e");
+          break;
+        case "level": {
+          const L = levelOf(e.n);
+          sound.ding();
+          setTimeout(() => showCard({ kind: "lights", ...L.intro, dur: 9 }), 300);
+          if (L.n !== 0 || (s?.t ?? 0) > 5) vibrate([60, 60, 60]);
+          break;
+        }
+        case "liftgo":
+          sound.ding();
+          setTimeout(() => sound.liftRumble(), 1200);
+          flash.current = false;
+          showCard({ kind: "exit", tag: "GOING UP", title: `LEVEL ${e.n}`, sub: `${e.text}. Stay in the Lift. Anyone who was down gets back up with one wristband.`, dur: 6 });
+          vibrate([100, 200, 100, 200, 400]);
+          break;
+        case "relay":
+          sound.deny();
+          toast(e.text ?? "TOO SLOW", "#ff3a3a");
+          vibrate([200, 100, 200]);
+          break;
+        case "noise":
+          if (mine) {
+            toast("IT HEARD YOU", "#6affe0");
+            vibrate([30, 30, 30, 30, 30]);
+          }
+          break;
+        case "setlift":
+          sound.unlock();
+          toast(mine ? "THE LIFT WILL BE HERE" : `${who} MOVED THE LIFT`, "#ffd23f");
           break;
         case "won":
           sound.win();
@@ -504,7 +570,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
     }
     document.documentElement.classList.add("in-play"); // (globals.css: hides the menu screens' grain overlays)
     // debug handle for testing (open the page with ?debug)
-    if (location.search.includes("debug")) Object.assign(window, { __afterhours: session, __sound: sound, __w3d: world3d, __depth: camDepth });
+    if (location.search.includes("debug")) Object.assign(window, { __afterhours: session, __sound: sound, __w3d: world3d, __depth: camDepth, __startLevel: startLevel });
     // camera depth model for hiding monsters behind real things (downloads ~19 MB once, then cached)
     if (occlusion.on && session.move !== "ar") camDepth.start();
     setHasCam(!!sensors.stream);
@@ -697,7 +763,29 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
         }
       }
       const sk = scaleOf(s.settings.radius);
-      const near = 18 * Math.max(sk, 0.5);
+      const house = s.settings.space === "house";
+      const near = house ? 6.5 : 18 * Math.max(sk, 0.5);
+      const LV = levelOf(s.level);
+
+      // --- the microphone (only a loudness number is sent)
+      session.noise = s.settings.mic && dark ? micLevel(dt) : 0;
+
+      // --- safety: indoors, a quick walk is fine, running is not
+      const mv = Math.hypot(L.x - L.sx, L.y - L.sy) / Math.max(dt, 1 / 120);
+      L.sx = L.x;
+      L.sy = L.y;
+      L.run = mv > 2.3 ? L.run + dt : Math.max(0, L.run - dt * 2);
+      if (house && L.run > 0.8 && now > L.slowAt) {
+        L.slowAt = now + 6;
+        toastRef.current("⚠ SLOW DOWN · NO RUNNING INDOORS", "#ffcf6e");
+        vibrate([200, 100, 200]);
+      }
+
+      // --- Level 0: the hum gets louder and the lights stutter near a ticket piece
+      let hum = 0;
+      if (LV.rule === "pieces" && (dark || s.phase === "flicker")) {
+        for (const it of s.items) if (it.kind === "piece") hum = Math.max(hum, clamp(1 - dist(L, it) / (house ? 7 : 20), 0, 1));
+      }
       const danger = nearest ? clamp(1 - nearest.d / near, 0, 1) : 0;
 
       // --- CSS-driven layers. Each value goes only on the layers that use it: a value set on the whole play
@@ -735,6 +823,14 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
         el.classList.toggle("phase-dark", dark);
         el.classList.toggle("phase-flicker", s.phase === "flicker");
         el.classList.toggle("flash-on", flashOn);
+        if (el.dataset.lvl !== String(LV.n)) {
+          el.dataset.lvl = String(LV.n);
+          el.style.setProperty("--lvl-tint", LV.theme.tint);
+          el.style.setProperty("--lvl-a", String(LV.theme.tintA));
+          el.style.setProperty("--lvl-glow", LV.theme.glow);
+        }
+        el.classList.toggle("in-lift", s.phase === "lift");
+        el.classList.toggle("humming", hum > 0.05 && Math.random() < hum * 0.5);
       }
 
       // --- canvases
@@ -817,7 +913,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       }
 
       // --- sound
-      sound.update(s.phase, danger);
+      sound.update(s.phase, danger, s.level, hum);
       // a guest has just started hunting YOU: it growls, from its direction
       for (const m of s.monsters) {
         const huntingMe = m.state === "hunt" && m.target === session.myId;
@@ -827,7 +923,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       }
       sound.setStatic(danger * 0.7);
       const T = timing.current;
-      const hear = 38 * Math.max(sk, 0.5);
+      const hear = house ? 14 : 38 * Math.max(sk, 0.5);
       if (nearest && nearest.d < hear && now > T.note) {
         const pan = Math.sin((nearest.rel * Math.PI) / 180);
         sound.musicBox(pan, Math.pow(1 - nearest.d / hear, 1.5) * 0.55);
@@ -891,6 +987,9 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           range: trkRange,
           contacts: trkContacts,
           xrLost: !!xr.current?.active && !!xr.current.cal && !xr.current.tracking,
+          level: s.level,
+          liftLeft: s.phase === "lift" ? Math.max(0, s.phaseEnd - s.t) : 0,
+          due: s.due !== undefined && dark && !s.exit ? Math.max(0, s.due - s.t) : null,
         });
       }
     };
@@ -1142,7 +1241,13 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
         ? "PAGER: HOST PAUSED · HOST, KEEP THE GAME OPEN"
         : hud.roomOffline
           ? "PAGER: ROOM OFFLINE · RECONNECTING"
-          : PA[hud.phase];
+          : levelOf(hud.level).n !== 3 && (hud.phase === "dark" || hud.phase === "flicker" || hud.phase === "lights")
+            ? hud.phase === "dark"
+              ? levelOf(hud.level).pa
+              : hud.phase === "flicker"
+                ? PA.flicker
+                : "PA: “Doors opening. Please mind the gap.”"
+            : PA[hud.phase];
   const ended = hud && (hud.phase === "won" || hud.phase === "lost");
 
   return (
@@ -1183,7 +1288,14 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           <div className={`pa ${paWarn ? "warn" : ""}`} key={paText}>
             <span>{paText}</span>
           </div>
-          {hud.phase === "dark" && <div className="scrawl pa-scrawl">it&apos;s not a party</div>}
+          {hud.phase === "dark" && <div className="scrawl pa-scrawl">{levelOf(hud.level).scrawl}</div>}
+          <div className="lvl-tag">LEVEL {hud.level} · {levelOf(hud.level).name}</div>
+          {hud.due !== null && (
+            <div className={`relay-timer ${hud.due < 10 ? "hot" : ""}`}>
+              TICKET RUNS IN <b>{Math.ceil(hud.due)}s</b>
+            </div>
+          )}
+          {hud.phase === "lift" && <LiftRide level={hud.level} left={hud.liftLeft} />}
 
           <div className="toasts">
             {toasts.map((t) => (
@@ -1207,7 +1319,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
 
           {hud.escape > 0 && hud.phase !== "won" && (
             <div className="escape-meter">
-              ESCAPING…
+              {levelOf(hud.level).n < LEVELS.length - 1 ? "IN THE LIFT · DOORS CLOSING…" : "ESCAPING…"}
               <div className="bar">
                 <i style={{ width: `${hud.escape * 100}%` }} />
               </div>
@@ -1216,18 +1328,20 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
 
           {hud.phase === "mapping" && calibrated && (
             <div className="mapping">
-              <div className="kicker">STEP 2 · MAP THE PLAYGROUND{session.state?.settings.mapName ? ` · ${session.state.settings.mapName}` : ""}</div>
+              <div className="kicker">STEP 2 · MAP THE {s?.settings.space === "house" ? "HOUSE" : "PLAYGROUND"}{session.state?.settings.mapName ? ` · ${session.state.settings.mapName}` : ""}</div>
               <h2>WALK EVERYWHERE YOU&apos;RE ALLOWED TO GO</h2>
               <p>
-                Walk along the walkways, between the tables and around the play structures. Coins and everything else will only
-                appear on the paths you walk. Everyone can help. Lights stay on, and nothing hunts you yet.
+                {s?.settings.space === "house"
+                  ? "Walk slowly through every room and hallway you want to play in, round the furniture, into the corners. Monsters can only walk where you walked, and anywhere you didn't walk counts as a wall. Everyone can help."
+                  : "Walk along the walkways, between the tables and around the play structures. Coins and everything else will only appear on the paths you walk. Everyone can help."}{" "}
+                The Lift is where you calibrated: tap PUT THE LIFT HERE to move it (a hallway is good).
               </p>
               <div className="map-count">
                 <b>{hud.crumbs}</b> SPOTS MAPPED {hud.crumbs < MIN_CRUMBS ? `· NEED ${MIN_CRUMBS}` : hud.crumbs >= MAX_CRUMBS ? "· MAP FULL" : hud.crumbs < 40 ? "· MORE IS BETTER" : "· GREAT"}
               </div>
               {session.isAuthority ? (
                 <button className="btn primary" disabled={hud.crumbs < MIN_CRUMBS} onClick={() => session.act("finishmap")}>
-                  DONE · OPEN THE PARK <small>{hud.crumbs}</small>
+                  DONE · OPEN LEVEL {hud.level} <small>{hud.crumbs}</small>
                 </button>
               ) : (
                 <p className="tiny">THE HOST TAPS DONE WHEN EVERYONE HAS WALKED AROUND</p>
@@ -1235,12 +1349,14 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
             </div>
           )}
 
-          {hud.action && !hud.down && (
-            <button className={`action-btn ${hud.coins < hud.action.cost ? "poor" : ""}`} onClick={doAction}>
+          {hud.action && !hud.down && (hud.phase !== "mapping" || calibrated) && (
+            <button className={`action-btn ${hud.action.cost > 0 && hud.coins < hud.action.cost ? "poor" : ""}`} onClick={doAction}>
               {hud.action.label}
-              <small>
-                {hud.action.cost} COINS{hud.coins < hud.action.cost ? ` · NEED ${hud.action.cost - hud.coins} MORE` : ""}
-              </small>
+              {hud.action.cost > 0 && (
+                <small>
+                  {hud.action.cost} COINS{hud.coins < hud.action.cost ? ` · NEED ${hud.action.cost - hud.coins} MORE` : ""}
+                </small>
+              )}
             </button>
           )}
 

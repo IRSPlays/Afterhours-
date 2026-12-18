@@ -9,6 +9,8 @@ export interface SavedMap {
   /** where to stand and what to aim at when calibrating ("blue mat, facing the slide") */
   spot: string;
   crumbs: Crumb[];
+  /** where the Lift stands (the calibration spot when missing) */
+  lift?: Crumb;
   created: number;
   updated: number;
   plays: number;
@@ -47,7 +49,7 @@ export function defaultMapName() {
 }
 
 /** Save a newly walked map (or re-walk an old one when `id` is given). Returns the map, or null if storage failed. */
-export function saveMap(name: string, spot: string, crumbs: Crumb[], id?: string): SavedMap | null {
+export function saveMap(name: string, spot: string, crumbs: Crumb[], id?: string, lift?: Crumb): SavedMap | null {
   const maps = read();
   const now = Date.now();
   const old = id ? maps.find((m) => m.id === id) : undefined;
@@ -56,6 +58,7 @@ export function saveMap(name: string, spot: string, crumbs: Crumb[], id?: string
     name: cleanName(name) || defaultMapName(),
     spot: spot.trim().slice(0, 60),
     crumbs: crumbs.map((c) => [c[0], c[1], c[2]] as Crumb),
+    lift: lift ?? old?.lift,
     created: old?.created ?? now,
     updated: now,
     plays: (old?.plays ?? 0) + 1,

@@ -1,5 +1,7 @@
 "use client";
 
+import { mic, startMic } from "@/lib/mic";
+import { LEVELS, levelOf } from "@/lib/levels";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Sound } from "@/lib/audio";
 import { PACES, type MoveMode, type PaceKey } from "@/lib/config";
@@ -17,6 +19,8 @@ export async function enableSensors(sensors: Sensors, sound: Sound, video: HTMLV
   // iOS only allows these permission prompts directly from a tap, so ask for motion first
   await Promise.all([sensors.startCompass(), sensors.startMotion()]);
   if (video) await sensors.startCamera(video);
+  // the microphone, for monsters that hear (asked once, from the same tap; only loudness is ever used)
+  await startMic();
 }
 
 function Checks({ sensors, needGps, needSteps }: { sensors: Sensors; needGps: boolean; needSteps: boolean }) {
@@ -40,6 +44,9 @@ function Checks({ sensors, needGps, needSteps }: { sensors: Sensors; needGps: bo
           <b>{sensors.motion ? "✓" : "…"}</b> STEP SENSOR <em>{sensors.motion ? `${sensors.steps} STEPS · WALK A FEW TO TEST` : "WAITING FOR MOTION"}</em>
         </div>
       )}
+      <div className={`check ${mic.on ? "ok" : mic.err ? "bad" : "wait"}`}>
+        <b>{mic.on ? "✓" : mic.err ? "✕" : "…"}</b> MICROPHONE <em>{mic.on ? "MONSTERS CAN HEAR YOU" : mic.err ? "BLOCKED · THEY'LL ONLY HEAR FOOTSTEPS" : "WAITING"}</em>
+      </div>
       <div className={`check ${cmp}`}>
         <b>{sym(cmp)}</b> COMPASS <em>{sensors.compass ? `${Math.round(sensors.rawHeading)}°` : "MOVE YOUR PHONE / DRAG TO LOOK"}</em>
       </div>
@@ -510,7 +517,28 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
 
         {session && isHostish && s && (
           <div className="panel">
-            <h3>STEP 2 · THE PARK</h3>
+            <h3>STEP 2 · THE GAME</h3>
+            <div className="field">
+              <label>WHERE ARE YOU PLAYING</label>
+              <Seg value={s.space ?? "house"} options={[["house", "HOUSE / INDOORS"], ["park", "PARK / OUTDOORS"]]} onChange={(v) => session.setSettings({ space: v })} />
+              <p className="tiny">
+                {(s.space ?? "house") === "house"
+                  ? "Indoor distances: pick things up at arm's length, monsters walk your hallways and can't see through walls. No running indoors."
+                  : "Outdoor distances for a playground or a park."}
+              </p>
+            </div>
+            <div className="field">
+              <label>START ON</label>
+              <Seg value={s.level ?? 0} options={LEVELS.map((L) => [L.n, `${L.n}`] as [number, string])} onChange={(v) => session.setSettings({ level: v })} />
+              <p className="tiny">
+                LEVEL {s.level ?? 0} · {levelOf(s.level ?? 0).name} · then the Lift goes up through every level to {LEVELS.length - 1}
+              </p>
+            </div>
+            <div className="field">
+              <label>MICROPHONES</label>
+              <Seg value={s.mic === false ? "off" : "on"} options={[["on", "ON · THEY HEAR VOICES"], ["off", "OFF"]]} onChange={(v) => session.setSettings({ mic: v === "on" })} />
+              <p className="tiny">Talking or shouting near a monster draws it in (Crawlers hear best). Only how loud it is gets used, nothing is recorded.</p>
+            </div>
             <div className="field">
               <label>MOVEMENT</label>
               <Seg
@@ -553,20 +581,20 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
               </div>
             )}
             <div className="field">
-              <label>PARTY POOPERS</label>
+              <label>MONSTERS</label>
               <Seg value={s.monsters} options={[[1, "1"], [2, "2"], [3, "3"], [4, "4"]]} onChange={(v) => session.setSettings({ monsters: v })} />
             </div>
             <div className="field">
-              <label>GOLDEN TICKETS TO ESCAPE</label>
+              <label>GOLDEN TICKETS PER LEVEL</label>
               <Seg value={s.tickets} options={[[2, "2 · SHORT"], [3, "3"], [5, "5 · LONG"]]} onChange={(v) => session.setSettings({ tickets: v })} />
             </div>
             <div className="field">
-              <label>LIGHTS STAY ON FOR</label>
+              <label>PLAY FUN (LEVEL 3) LIGHTS STAY ON FOR</label>
               <Seg value={s.pace} options={(Object.keys(PACES) as PaceKey[]).map((k) => [k, PACES[k].label.split(" (")[0].toUpperCase()])} onChange={(v) => session.setSettings({ pace: v })} />
               <p className="tiny">{PACES[s.pace].label} · then a blackout</p>
             </div>
             <button className="btn primary" disabled={!enabled || !gpsReady} onClick={start}>
-              {!enabled ? "ENABLE SENSORS FIRST" : !gpsReady ? "WAITING FOR GPS…" : "OPEN THE PARK"} <small>{lobby.length} PLAYER{lobby.length > 1 ? "S" : ""}</small>
+              {!enabled ? "ENABLE SENSORS FIRST" : !gpsReady ? "WAITING FOR GPS…" : `OPEN LEVEL ${s.level ?? 0}`} <small>{lobby.length} PLAYER{lobby.length > 1 ? "S" : ""}</small>
             </button>
             {move === "gps" && <p className="tiny">Stand in the middle of the area you want to play in, then start.</p>}
           </div>

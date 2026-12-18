@@ -1,7 +1,5 @@
 // Tunable game constants. Distances are metres, times are seconds.
 
-import type { MonsterKind } from "./types";
-
 export const PICK_R = 5.5; // GPS is ±5 m, so pickups are generous
 export const ROOM_R = 6.5;
 export const BOOTH_R = 6.5;
@@ -54,17 +52,30 @@ export interface Settings {
   mapName?: string;
   /** where to stand and what to aim at when calibrating on that map */
   mapSpot?: string;
+  /** "house": indoor distances (pickups and catches at arm's length, slower monsters). "park": outdoors. */
+  space: Space;
+  /** the level the game starts on (lib/levels.ts); the Lift then goes up through the rest */
+  level: number;
+  /** use the players' microphones: monsters that can hear react to real voices */
+  mic: boolean;
 }
 
-export const DEFAULT_SETTINGS: Settings = { layout: "map", radius: 15, monsters: 2, tickets: 3, pace: "normal" };
+export type Space = "house" | "park";
+
+/** Distances for the play space. In a house GPS-sized radii would reach through walls into the next room. */
+export function tune(st: Pick<Settings, "space" | "radius">) {
+  const k = scaleOf(st.radius);
+  if (st.space === "house")
+    return { k, pick: 1.3, room: 1.8, exit: 1.8, action: 1.8, revive: 2, catchR: 1.5, light: 8, speed: 0.62, sense: 0.55, lure: 9 };
+  return {
+    k, pick: PICK_R * Math.max(k, 0.4), room: ROOM_R * k, exit: EXIT_R * k, action: ACTION_R * k, revive: REVIVE_R * k,
+    catchR: CATCH_R * Math.max(k, 0.45), light: LIGHT_R * Math.max(k, 0.5), speed: Math.sqrt(k), sense: k, lure: 50 * k,
+  };
+}
+export type Tune = ReturnType<typeof tune>;
+
+export const DEFAULT_SETTINGS: Settings = { layout: "map", radius: 15, monsters: 2, tickets: 3, pace: "normal", space: "house", level: 0, mic: true };
 
 export const PLAYER_COLORS = ["#7fd8ff", "#ffb347", "#c39bff", "#7dffa8"];
 export const GUEST_TINTS = ["#ff4fa3", "#3fd0ff", "#ffd23f", "#9b6bff", "#ff7a3f"];
-export const GUEST_NAMES = ["THE HOST", "THE PARTY POOPER", "THE TWINS", "THE BIRTHDAY BOY", "PLUS-ONE"];
-/** The kinds of guest, in the order they appear: with two guests you get a classic one and a ghost. */
-export const GUEST_KINDS: MonsterKind[] = ["guest", "ghost", "clown", "guest", "ghost"];
-/** Names for the clowns and ghosts, one each (the game finds a guest by its name). */
-export const KIND_NAMES: Record<Exclude<MonsterKind, "guest">, string[]> = {
-  clown: ["THE CLOWN", "THE SAD CLOWN", "THE JOKER", "THE TUMBLER", "THE RINGMASTER"],
-  ghost: ["THE GHOST", "THE WHITE SHEET", "THE GREY LADY", "THE LITTLE GHOST", "THE SHADE"],
-};
+

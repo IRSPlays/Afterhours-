@@ -50,6 +50,8 @@ export class Session {
   pos = { x: 0, y: 0, z: 0 };
   heading = 0;
   flash = false;
+  /** microphone loudness 0..1 (lib/mic.ts), sent to the host with the position */
+  noise = 0;
 
   onChange: () => void = () => {};
   onEvent: (e: GameEvent) => void = () => {};
@@ -150,7 +152,7 @@ export class Session {
     }
     if (!this.state || !pid) return;
     if (m.type === "act" && m.a === "finishmap") return; // only the host opens the park
-    if (m.type === "in") applyInput(this.state, pid, m.x, m.y, m.heading, m.flash, m.z ?? 0);
+    if (m.type === "in") applyInput(this.state, pid, m.x, m.y, m.heading, m.flash, m.z ?? 0, m.n ?? 0);
     else if (m.type === "act") applyAction(this.state, pid, m.a, m.id);
   }
 
@@ -162,7 +164,7 @@ export class Session {
     const saved = this.settings.layout === "map" && plan.mode === "saved" && plan.id ? getMap(plan.id) : null;
     if (saved) markPlayed(saved.id);
     this.savedMap = saved ? saved.id : null;
-    this.state = createGame(this.settings, this.lobby, saved?.crumbs);
+    this.state = createGame(this.settings, this.lobby, saved?.crumbs, saved?.lift);
     this.lastSeq = this.state.seq;
     this.host?.broadcast({ type: "start", origin, move, state: this.state });
     this.timers.push(setInterval(() => this.hostTick(), 100));
@@ -172,7 +174,7 @@ export class Session {
   private hostTick() {
     const s = this.state;
     if (!s) return;
-    applyInput(s, this.myId, this.pos.x, this.pos.y, this.heading, this.flash, this.pos.z);
+    applyInput(s, this.myId, this.pos.x, this.pos.y, this.heading, this.flash, this.pos.z, this.noise);
     // Real elapsed time (capped): browsers slow timers down, and the game clock shouldn't crawl.
     const now = performance.now();
     const dt = this.lastTickAt ? Math.min(0.5, Math.max(0.02, (now - this.lastTickAt) / 1000)) : 0.1;
@@ -220,7 +222,7 @@ export class Session {
   }
 
   private sendInput() {
-    this.client?.send({ type: "in", x: this.pos.x, y: this.pos.y, z: this.pos.z, heading: this.heading, flash: this.flash });
+    this.client?.send({ type: "in", x: this.pos.x, y: this.pos.y, z: this.pos.z, heading: this.heading, flash: this.flash, n: this.noise });
   }
 
   /** The walk just finished on the host: keep it on this phone for next time. */
@@ -228,7 +230,7 @@ export class Session {
     const s = this.state;
     if (!s || !this.isAuthority || this.savedMap !== null) return;
     const p = this.mapPlan;
-    const m = saveMap(p.name, p.spot, s.crumbs, p.id ?? undefined);
+    const m = saveMap(p.name, p.spot, s.crumbs, p.id ?? undefined, [s.lift.x, s.lift.y, s.lift.z ?? 0]);
     this.savedMap = m ? m.id : false;
   }
 

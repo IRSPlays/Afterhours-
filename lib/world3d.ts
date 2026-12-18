@@ -13,7 +13,9 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { GRAB_TIME, LIGHT_CONE, POP_TIME, scaleOf } from "./config";
 import type { CamBasis } from "./camera";
 import { poseOf, type DepthFrame } from "./camdepth";
-import type { GameState } from "./types";
+import type { GameState, MonsterKind } from "./types";
+import { loadBody, makeCreature, resetCreatureKit, Crawler, Headlights, Stalker, type Creature } from "./creatures";
+import { levelOf } from "./levels";
 import { Pooper, pooperKit } from "./pooper";
 import { perf, RES_K } from "./perf";
 import { ghostAlpha } from "./ghost";
@@ -27,7 +29,7 @@ export interface Frame3D {
   flashOn: boolean;
   /** 0..1 flashlight strength (flickers when the battery is low). */
   beam: number;
-  jump: { at: number; tint: string } | null;
+  jump: { at: number; tint: string; kind?: MonsterKind } | null;
   /** Smoothed positions of moving things (from the 2D layer's glide). */
   shown: (id: string) => { x: number; y: number; z?: number } | undefined;
   /** Real-world depth from the camera picture (lib/camdepth.ts): hides anything behind real things. */
@@ -255,7 +257,7 @@ export class World3D {
   private objs = new Map<string, { o: THREE.Object3D; used: boolean; kind: string }>();
   private coins: THREE.InstancedMesh;
   private coinShadows: THREE.InstancedMesh;
-  private poopers = new Map<string, { p: Pooper; seen: number; px: number; py: number }>();
+  private poopers = new Map<string, { p: Creature; seen: number; px: number; py: number }>();
   /** ghosts: a see-through sheet each (their own material, so each can fade by itself) */
   private ghosts = new Map<string, { g: THREE.Group; mat: THREE.MeshBasicMaterial; eyes: THREE.MeshBasicMaterial }>();
   private depthTex: THREE.DataTexture | null = null;
@@ -275,7 +277,9 @@ export class World3D {
     depthFunc: THREE.AlwaysDepth,
   });
   private depthQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.depthMat);
-  private jumpP: Pooper | null = null;
+  private jumpP: Creature | null = null;
+  private jumpKind: MonsterKind | null = null;
+  private lvlSky = new THREE.Color();
   private blurMat: THREE.MeshBasicMaterial;
   private blurScene = new THREE.Scene();
   private blurCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -437,7 +441,27 @@ export class World3D {
   private warmUp() {
     const warm = new THREE.Group();
     const p = new Pooper("#ff4fa3", 1, this.low);
-    warm.add(p.root, this.makeBattery(), this.makeTicket(), this.makeDoor(), this.makeBooth(), this.makeExit(), this.makePopper());
+    const crawl = new Crawler(1), lamps = new Headlights(2), stand = new Stalker("bacteria", 3);
+    warm.add(p.root, this.makeBattery(), this.makeTicket(), this.makeDoor(), this.makeBooth(), this.makeLift(), this.makePopper(), this.makePiece(), this.makeCrystal(), this.makeMachine(), crawl.root, lamps.root, stand.root);
+    // the humanoid body loads in the background: build its shaders out of sight as soon as it's here
+    loadBody(() => {
+      if (this.disposed) return;
+      const a = new Stalker("bacteria", 1), b = new Stalker("runner", 2);
+      const g = new THREE.Group();
+      g.add(a.root, b.root);
+      g.visible = false;
+      this.scene.add(g);
+      const clean = () => {
+        g.removeFromParent();
+        a.dispose();
+        b.dispose();
+      };
+      try {
+        this.r.compileAsync(this.scene, this.cam).then(clean, clean);
+      } catch {
+        clean();
+      }
+    });
     // the ghost's see-through materials (their own shader, so they must be built now too)
     warm.add(new THREE.Mesh(this.ghostBody(), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false })));
     warm.add(new THREE.Mesh(this.g("ghostEye", () => new THREE.SphereGeometry(0.06, 8, 6)), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false })));
@@ -638,25 +662,126 @@ export class World3D {
     return g;
   }
 
-  private makeExit() {
+  /**
+   * The Lift: a steel frame with two sliding doors, a floor indicator above and a call lamp.
+   * Inside: a warm, slightly too bright car. It's where every level starts and ends.
+   */
+  private makeLift() {
+    // the Lift spot is the middle of the car; the doors are in front of it (local +z), the back wall behind
     const g = new THREE.Group();
-    const F = this.mat.frame;
-    const post = this.g("exitPost", () => new THREE.BoxGeometry(0.12, 2.4, 0.16));
-    for (const x of [-0.65, 0.65]) {
-      const p = new THREE.Mesh(post, F);
-      p.position.set(x, 1.2, 0);
+    const steel = (this.mat.liftSteel ??= new THREE.MeshStandardMaterial({ color: "#8d9096", metalness: 1, roughness: 0.32 }));
+    const frame = (this.mat.liftFrame ??= new THREE.MeshStandardMaterial({ color: "#2a2b2e", metalness: 0.6, roughness: 0.5 }));
+    const wall = (this.mat.liftWall ??= new THREE.MeshStandardMaterial({ color: "#6e5a3c", roughness: 0.7, metalness: 0.2, side: THREE.DoubleSide }));
+    const panel = (this.mat.liftPanel ??= new THREE.MeshBasicMaterial({ color: "#fff1cc" }));
+    this.mat.liftGo ??= new THREE.MeshBasicMaterial({ color: "#4dff88" });
+    this.mat.liftStop ??= new THREE.MeshBasicMaterial({ color: "#ff4030" });
+    const F = 0.75; // the doors' distance in front of the spot
+    const post = this.g("liftPost", () => new THREE.BoxGeometry(0.16, 2.3, 0.22));
+    for (const x of [-0.88, 0.88]) {
+      const p = new THREE.Mesh(post, frame);
+      p.position.set(x, 1.15, F);
       g.add(p);
     }
-    const top = new THREE.Mesh(this.g("exitTop", () => new THREE.BoxGeometry(1.42, 0.14, 0.16)), F);
-    top.position.y = 2.4;
+    const top = new THREE.Mesh(this.g("liftTop", () => new THREE.BoxGeometry(1.92, 0.4, 0.22)), frame);
+    top.position.set(0, 2.5, F);
     g.add(top);
-    const light = new THREE.Mesh(this.g("exitLight", () => new THREE.PlaneGeometry(1.18, 2.34)), this.mat.exitLight);
-    light.position.set(0, 1.17, -0.02);
+    // the car: back and side walls, a ceiling light; you stand in it at the start of every level
+    const sideG = this.g("liftSide", () => new THREE.PlaneGeometry(1.6, 2.3));
+    for (const x of [-0.8, 0.8]) {
+      const sd = new THREE.Mesh(sideG, wall);
+      sd.rotation.y = Math.PI / 2;
+      sd.position.set(x, 1.15, F - 0.8);
+      g.add(sd);
+    }
+    const backW = new THREE.Mesh(this.g("liftBack", () => new THREE.PlaneGeometry(1.6, 2.3)), wall);
+    backW.position.set(0, 1.15, F - 1.6);
+    g.add(backW);
+    const light = new THREE.Mesh(this.g("liftLight", () => new THREE.PlaneGeometry(0.8, 0.5).rotateX(Math.PI / 2)), panel);
+    light.position.set(0, 2.29, F - 0.8);
     g.add(light);
-    const sign = new THREE.Mesh(this.g("exitSign", () => new THREE.BoxGeometry(0.7, 0.24, 0.08)), [F, F, F, F, this.mat.exitSign, F]);
-    sign.position.set(0, 2.68, 0);
-    g.add(sign);
-    g.add(this.blob(2.4, 0.5));
+    // the doors (slide sideways: see render)
+    const doorG = this.g("liftDoor", () => new THREE.BoxGeometry(0.8, 2.2, 0.05));
+    for (const [name, x] of [["doorL", -0.4], ["doorR", 0.4]] as const) {
+      const d = new THREE.Mesh(doorG, steel);
+      d.name = name;
+      d.position.set(x, 1.1, F + 0.02);
+      g.add(d);
+    }
+    // the floor counter above the doors, and the call lamp beside them (both outside)
+    const floor = new THREE.Mesh(this.g("liftFloorSign", () => new THREE.PlaneGeometry(0.34, 0.26)), this.floorMat(0));
+    floor.name = "floor";
+    floor.position.set(0, 2.5, F + 0.115);
+    g.add(floor);
+    const plate = new THREE.Mesh(this.g("liftPlate", () => new THREE.BoxGeometry(0.14, 0.3, 0.02)), steel);
+    plate.position.set(1.08, 1.2, F);
+    const lamp = new THREE.Mesh(this.g("liftLamp", () => new THREE.CircleGeometry(0.05, 16)), this.mat.liftStop);
+    lamp.name = "lamp";
+    lamp.position.set(0, 0, 0.012);
+    plate.add(lamp);
+    g.add(plate);
+    g.add(this.blob(2.6, 0.5));
+    return g;
+  }
+
+  /** The Lift's floor counter showing a level number (a texture per level, made once). */
+  private floorMat(level: number) {
+    return (this.mat[`floor${level}`] ??= new THREE.MeshBasicMaterial({ map: signTex(String(level), "#140604", "#ff5a3a", 128, 96) }));
+  }
+
+  /** Level 0: half of a torn golden ticket hanging in the air. */
+  private makePiece() {
+    const g = new THREE.Group();
+    const card = new THREE.Mesh(this.g("piece", () => new THREE.BoxGeometry(0.22, 0.2, 0.006)), this.mat.ticket);
+    card.name = "spin";
+    card.position.y = 0.9;
+    card.rotation.z = 0.3;
+    g.add(card, this.blob(0.4, 0.5));
+    return g;
+  }
+
+  /** Level 1: a glowing crystal growing out of the floor (only seen with the flashlight off). */
+  private makeCrystal() {
+    const g = new THREE.Group();
+    const mat = (this.mat.crystal ??= new THREE.MeshBasicMaterial({ color: "#7affe6" }));
+    const halo = (this.mat.crystalHalo ??= new THREE.MeshBasicMaterial({ color: "#2affd0", transparent: true, opacity: 0.18, blending: THREE.AdditiveBlending, depthWrite: false }));
+    const spin = new THREE.Group();
+    spin.name = "spin";
+    const big = new THREE.Mesh(this.g("crystal", () => new THREE.OctahedronGeometry(0.16, 0).scale(0.7, 1.6, 0.7)), mat);
+    spin.add(big);
+    for (let i = 0; i < 3; i++) {
+      const sm = new THREE.Mesh(this.g("crystal", () => new THREE.OctahedronGeometry(0.16, 0).scale(0.7, 1.6, 0.7)), mat);
+      sm.scale.setScalar(0.45);
+      sm.position.set(Math.sin(i * 2.1) * 0.14, -0.15, Math.cos(i * 2.1) * 0.14);
+      sm.rotation.set(Math.sin(i) * 0.6, 0, Math.cos(i) * 0.6);
+      spin.add(sm);
+    }
+    const glow = new THREE.Mesh(this.g("crystalHalo", () => new THREE.SphereGeometry(0.45, 12, 8)), halo);
+    spin.add(glow);
+    g.add(spin);
+    return g;
+  }
+
+  /** Level 2: a car park pay machine. */
+  private makeMachine() {
+    const g = new THREE.Group();
+    const body = (this.mat.machine ??= new THREE.MeshStandardMaterial({ color: "#c8a21c", roughness: 0.55, metalness: 0.3 }));
+    this.mat.machineOn ??= new THREE.MeshBasicMaterial({ map: signTex("PAY HERE", "#061a08", "#6aff8a", 256, 128) });
+    this.mat.machineOff ??= new THREE.MeshBasicMaterial({ color: "#050805" });
+    const box = new THREE.Mesh(this.g("machineBox", () => new THREE.BoxGeometry(0.55, 1.55, 0.4)), body);
+    box.position.y = 0.775;
+    g.add(box);
+    const hood = new THREE.Mesh(this.g("machineHood", () => new THREE.BoxGeometry(0.6, 0.08, 0.5)), this.mat.frame);
+    hood.position.set(0, 1.58, 0.03);
+    g.add(hood);
+    const screen = new THREE.Mesh(this.g("machineScreen", () => new THREE.PlaneGeometry(0.36, 0.18)), this.mat.machineOn);
+    screen.name = "screen";
+    screen.position.set(0, 1.25, 0.201);
+    g.add(screen);
+    const slot = new THREE.Mesh(this.g("machineSlot", () => new THREE.BoxGeometry(0.2, 0.03, 0.02)), this.mat.frame);
+    slot.position.set(0, 0.95, 0.205);
+    const tray = new THREE.Mesh(this.g("machineTray", () => new THREE.BoxGeometry(0.26, 0.1, 0.06)), this.mat.metal);
+    tray.position.set(0, 0.55, 0.22);
+    g.add(slot, tray, this.blob(0.9, 0.6));
     return g;
   }
 
@@ -700,9 +825,13 @@ export class World3D {
     const flicker = s.phase === "flicker";
     if (flicker && Math.random() < 0.12) this.flick = Math.random() < 0.4 ? 0.05 : 0.6 + Math.random() * 0.5;
     if (!flicker) this.flick = 1;
-    const dayK = F.dark ? 0 : flicker ? this.flick : s.phase === "won" || s.phase === "lost" ? 0.8 : 1;
+    const LV = levelOf(s.level);
+    // some levels are never fully dark: Level 0's dying fluorescents, Level 2's sodium lamps, Level 4's emergency lights
+    const glowK = [0.3, 0, 0.14, 0, 0.1][LV.n] ?? 0;
+    const dayK = F.dark ? glowK : flicker ? this.flick : s.phase === "won" || s.phase === "lost" ? 0.8 : 1;
     this.hemi.intensity = 0.025 + 0.875 * dayK;
-    this.hemi.color.copy(F.dark ? this.skyDark : this.skyDay);
+    this.lvlSky.set(LV.theme.sky);
+    this.hemi.color.copy(F.dark ? (LV.n === 3 ? this.skyDark : this.lvlSky) : this.skyDay);
     this.sun.intensity = 1.0 * dayK;
     this.scene.environmentIntensity = 0.015 + 0.6 * dayK;
     const flash = F.dark && F.flashOn ? F.beam : 0;
@@ -754,6 +883,22 @@ export class World3D {
         const card = g.getObjectByName("spin")!;
         card.rotation.y = t * 1.2;
         card.position.y = 1.0 + Math.sin(t * 1.7) * 0.06;
+      } else if (it.kind === "piece") {
+        if (d > 30) continue;
+        const g = this.slot(it.id, "piece", () => this.makePiece());
+        g.position.set(x, it.z ?? 0, z);
+        const card = g.getObjectByName("spin")!;
+        // it hangs in the air and shivers with the hum
+        card.rotation.y = t * 0.6 + Math.sin(t * 31) * 0.05;
+        card.position.y = 0.9 + Math.sin(t * 1.3) * 0.05;
+      } else if (it.kind === "crystal") {
+        // a crystal only glows while your flashlight is off
+        if (d > 30 || F.flashOn) continue;
+        const g = this.slot(it.id, "crystal", () => this.makeCrystal());
+        g.position.set(x, it.z ?? 0, z);
+        const c = g.getObjectByName("spin")!;
+        c.rotation.y = t * 0.5;
+        c.position.y = 0.35 + Math.sin(t * 1.1) * 0.03;
       }
     }
     this.coins.count = nc;
@@ -778,6 +923,14 @@ export class World3D {
     for (const bo of s.booths) {
       const x = bo.x - mx, z = my - bo.y;
       if (Math.hypot(x, z) > 90) continue;
+      if (bo.kind === "pay") {
+        const g = this.slot(bo.id, "machine", () => this.makeMachine());
+        g.position.set(x, bo.z ?? 0, z);
+        this.faceToward(g, x, z, ox, oz);
+        const scr = g.getObjectByName("screen") as THREE.Mesh;
+        scr.material = bo.used ? this.mat.machineOff : Math.sin(t * 3) > -0.6 ? this.mat.machineOn : this.mat.machineOff;
+        continue;
+      }
       const g = this.slot(bo.id, "booth", () => this.makeBooth());
       g.position.set(x, bo.z ?? 0, z);
       this.faceToward(g, x, z, ox, oz);
@@ -785,11 +938,26 @@ export class World3D {
         if (c.name === "bal") c.position.x += Math.sin(t * 0.8 + i) * 0.0008;
       });
     }
-    if (s.exit) {
-      const x = s.exit.x - mx, z = my - s.exit.y;
-      const g = this.slot("exit", "exit", () => this.makeExit());
-      g.position.set(x, s.exit.z ?? 0, z);
-      this.faceToward(g, x, z, 0, 0);
+    // the Lift: always there (it's home). Its doors stand open when the level starts and once it's open.
+    if (s.lift && s.phase !== "mapping") {
+      const L = s.lift;
+      const x = L.x - mx, z = my - L.y;
+      const g = this.slot("lift", "lift", () => this.makeLift());
+      g.position.set(x, L.z ?? 0, z);
+      // the doors face the landmark everyone aims at (north) on the start spot; a Lift moved while mapping
+      // faces back toward the start spot
+      const far = Math.hypot(L.x, L.y) > 1;
+      g.rotation.y = far ? Math.atan2(-L.x, L.y) : Math.PI;
+      const open = !!s.exit || (s.phase === "lights" && s.t - s.phaseStart < 12) ? 1 : 0;
+      for (const side of ["doorL", "doorR"]) {
+        const d = g.getObjectByName(side)!;
+        const want = (side === "doorL" ? -1 : 1) * (0.28 + 0.52 * open);
+        d.position.x += (want - d.position.x) * Math.min(1, dt * 1.5);
+      }
+      const lamp = g.getObjectByName("lamp") as THREE.Mesh;
+      lamp.material = s.exit ? this.mat.liftGo : this.mat.liftStop;
+      const fl = g.getObjectByName("floor") as THREE.Mesh;
+      fl.material = this.floorMat(s.level);
     }
     s.decoys.forEach((dc, i) => {
       const x = dc.x - mx, z = my - dc.y;
@@ -801,7 +969,7 @@ export class World3D {
     // ---- Party Poopers: only in the dark
     const seen = this.ids;
     seen.clear();
-    let nearest: Pooper | null = null;
+    let nearest: Creature | null = null;
     let nearD = 1e9;
     if (s.phase === "dark") {
       const fwd = this.cam.getWorldDirection(this.fwdV);
@@ -818,7 +986,8 @@ export class World3D {
         }
         let e = this.poopers.get(mo.id);
         if (!e) {
-          const p = new Pooper(mo.tint, mo.id.charCodeAt(1) || 1, this.low);
+          const seed = mo.id.charCodeAt(mo.id.length - 1) || 1;
+          const p = makeCreature(mo.kind, seed) ?? new Pooper(mo.tint, seed, this.low);
           this.scene.add(p.root);
           e = { p, seen: t, px: x, py: z };
           this.poopers.set(mo.id, e);
@@ -851,6 +1020,7 @@ export class World3D {
           grab: Math.min(1, mo.grab / GRAB_TIME),
           look,
           notice: hunting || d < 9 ? 1 : d < 16 ? 0.5 : 0,
+          state: mo.state,
         });
       }
     }
@@ -879,19 +1049,27 @@ export class World3D {
     const jump = F.jump;
     const je = jump ? t - jump.at : 99;
     if (jump && je < 1.6) {
+      const kind = jump.kind ?? "guest";
+      if (this.jumpP && this.jumpKind !== kind) {
+        this.jumpP.dispose();
+        this.jumpP = null;
+      }
       if (!this.jumpP) {
-        this.jumpP = new Pooper(jump.tint, 3, this.low);
+        this.jumpP = kind === "ghost" ? new Pooper(jump.tint, 3, this.low) : makeCreature(kind, 3) ?? new Pooper(jump.tint, 3, this.low);
+        this.jumpKind = kind;
         this.jumpRig.add(this.jumpP.root);
       }
       const grow = Math.min(1, je / 0.3);
       const fade = je < 0.9 ? 1 : Math.max(0, 1 - (je - 0.9) / 0.7);
-      // it leans in (~0.4 m) while it grabs, so stand it back that far: the face ends up ~0.5 m from the lens
-      const distM = 0.95 + 2.4 * Math.pow(1 - grow, 3);
+      // each one's face height above the floor: its face ends up ~0.5 m in front of the lens
+      const faceY = kind === "bacteria" ? 2.15 : kind === "runner" ? 1.85 : kind === "crawler" ? 0.75 : kind === "headlights" ? 1.0 : 2.1;
+      const back = kind === "crawler" ? 1.2 : kind === "headlights" ? 1.3 : 0.95;
+      const distM = back + 2.4 * Math.pow(1 - grow, 3);
       const shake = (1 - grow * 0.4) * 0.03;
-      this.jumpP.root.position.set((Math.random() - 0.5) * shake, -2.1 + (Math.random() - 0.5) * shake, -distM);
+      this.jumpP.root.position.set((Math.random() - 0.5) * shake, -faceY + (Math.random() - 0.5) * shake, -distM);
       this.jumpP.root.rotation.set(0, 0, 0);
       this.jumpP.root.scale.setScalar(1);
-      this.jumpP.pose({ t, dt, moving: false, hunting: true, lit: 0, grab: 0.9, look: 0, notice: 1, noBlow: true });
+      this.jumpP.pose({ t, dt, moving: false, hunting: true, lit: 0, grab: 0.9, look: 0, notice: 1, noBlow: true, state: "hunt" });
       this.jumpVeil.visible = fade > 0.02;
       this.jumpLight.intensity = (2.2 + Math.random() * 1.6) * fade;
       (this.jumpVeil.material as THREE.MeshBasicMaterial).opacity = 0.85 * fade;
@@ -920,7 +1098,7 @@ export class World3D {
           for (const x of s.booths) live.add(x.id);
         }
         // gone from the game: take it out (its shapes and materials are shared, so nothing to free)
-        if (!live.has(id) && id !== "exit" && !id.startsWith("decoy")) {
+        if (!live.has(id) && id !== "lift" && !id.startsWith("decoy")) {
           e.o.removeFromParent();
           this.objs.delete(id);
         }
@@ -1061,6 +1239,7 @@ export class World3D {
     for (const m of Object.values(this.mat)) m.dispose();
     this.scene.environment?.dispose();
     this.depthTex?.dispose();
+    resetCreatureKit();
     this.r.dispose();
     this.r.forceContextLoss?.();
   }

@@ -1020,3 +1020,55 @@ html.lean .cam-scratch { animation: none; }
 .install-tag button { font-family: var(--display); font-size: 20px; letter-spacing: 0.05em; display: grid; }
 .install-tag button small { font-family: var(--type); font-size: 10px; letter-spacing: 0; color: #a3200e; }
 .install-tag .ok { color: #1d5a2a; font-size: 10px; rotate: 1.5deg; }
+
+/* ---------------------------------------------------------------- levels (lib/levels.ts)
+   Each level grades the camera picture its own way in the dark. Only the tint layer and the darkness
+   change per level: no extra full-screen layers (they cost a pass every frame). */
+.play.phase-dark .cam-vhs {
+  background:
+    linear-gradient(color-mix(in srgb, var(--lvl-tint, #000) calc(var(--lvl-a, 0) * 100%), transparent), color-mix(in srgb, var(--lvl-tint, #000) calc(var(--lvl-a, 0) * 100%), transparent)),
+    repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0 2px, rgba(0,0,0,0.22) 2px 3px),
+    radial-gradient(ellipse at center, rgba(0,0,0,0) 50%, rgba(0,0,0,0.7) 100%);
+}
+/* Level 0: the lights never go fully out: dim, sick, yellow, humming */
+.play[data-lvl="0"].phase-dark .dark-layer { opacity: 0.6; }
+.play[data-lvl="0"].phase-dark video { filter: sepia(0.85) saturate(1.7) hue-rotate(-6deg) brightness(0.78) contrast(1.15); }
+.play[data-lvl="0"].humming .dark-layer { opacity: 0.92; transition: none; }
+/* Level 1: caves, near black, cold */
+.play[data-lvl="1"].phase-dark video { filter: grayscale(0.6) contrast(1.4) brightness(0.45) hue-rotate(150deg) sepia(0.2); }
+/* Level 2: sodium lamps: you can see a little, everything orange */
+.play[data-lvl="2"].phase-dark .dark-layer { opacity: 0.82; }
+.play[data-lvl="2"].phase-dark video { filter: sepia(1) saturate(2.2) hue-rotate(-18deg) brightness(0.6) contrast(1.3); }
+/* Level 4: emergency lighting */
+.play[data-lvl="4"].phase-dark .dark-layer { opacity: 0.88; }
+.play[data-lvl="4"].phase-dark video { filter: grayscale(1) sepia(1) saturate(4) hue-rotate(-50deg) brightness(0.55) contrast(1.4); }
+.lowfx .play[data-lvl].phase-dark video { filter: none !important; }
+
+.lvl-tag {
+  position: absolute; left: 0; right: 0; text-align: center; top: calc(14px + var(--safe-t)); pointer-events: none;
+  font-family: var(--hud); font-size: 11px; letter-spacing: 0.2em; color: var(--lvl-glow, var(--dim)); opacity: 0.8; text-shadow: 0 1px 2px #000;
+}
+.relay-timer {
+  position: absolute; left: 50%; top: calc(110px + var(--safe-t)); transform: translateX(-50%); pointer-events: none;
+  font-family: var(--hud); font-size: 14px; letter-spacing: 0.15em; color: #ffb0b0; text-shadow: 0 0 10px rgba(255,0,0,0.6);
+}
+.relay-timer b { font-size: 22px; color: #fff; }
+.relay-timer.hot { animation: blink 0.5s steps(2) infinite; }
+
+/* the Lift ride */
+.lift-ride { position: absolute; inset: 0; pointer-events: none; z-index: 30; overflow: hidden; }
+.lift-door {
+  position: absolute; top: 0; bottom: 0; width: 50%;
+  background: linear-gradient(90deg, #2b2b2b, #5a5a5a 40%, #3a3a3a 60%, #222), repeating-linear-gradient(0deg, rgba(255,255,255,0.03) 0 2px, transparent 2px 6px);
+  background-blend-mode: overlay; box-shadow: inset 0 0 40px rgba(0,0,0,0.8);
+}
+.lift-door.l { left: 0; transform: translateX(calc((var(--c) - 1) * 100%)); border-right: 2px solid #111; }
+.lift-door.r { right: 0; transform: translateX(calc((1 - var(--c)) * 100%)); border-left: 2px solid #111; }
+.lift-panel {
+  position: absolute; left: 50%; top: 22%; transform: translateX(-50%); text-align: center; opacity: var(--c);
+  padding: 18px 26px; background: #0b0b0b; border: 3px solid #444; border-radius: 6px; animation: liftShake 0.18s infinite;
+}
+.lift-floor { font-family: var(--display); font-size: 92px; line-height: 1; color: #ff5a3a; text-shadow: 0 0 18px rgba(255,80,40,0.8); min-width: 1.2em; }
+.lift-arrow { font-size: 22px; color: #ff5a3a; animation: blink 0.8s steps(2) infinite; }
+.lift-name { font-family: var(--hud); font-size: 12px; letter-spacing: 0.25em; color: #bbb; margin-top: 6px; }
+@keyframes liftShake { 0%, 100% { margin-top: 0; } 25% { margin-top: 1px; } 75% { margin-top: -1px; } }

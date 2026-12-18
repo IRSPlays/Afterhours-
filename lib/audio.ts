@@ -185,31 +185,55 @@ export class Sound {
    * Called every frame: sets the music/ambience for the current moment.
    * danger 0..1 = how close the nearest Party Guest is.
    */
-  update(phase: Phase, danger: number) {
+  update(phase: Phase, danger: number, level = 3, hum = 0) {
     if (!this.ctx) return;
     if (this.lobbyTimer) this.stopLobby();
     const carnival = this.loops.get("carnival");
-    if (phase !== this.phase) {
+    if (phase !== this.phase || level !== this.level) {
       // a new phase: reset the warped carnival speed
       if (carnival && (phase === "lights" || phase === "mapping")) carnival.el.playbackRate = 0.97;
       this.phase = phase;
+      this.level = level;
       this.nextAmb = this.now + 6 + Math.random() * 6;
+      const drone = this.loops.get("drone");
+      // each level's dark has its own pitch: the caves rumble low, the car park idles, the run races
+      if (drone) drone.el.playbackRate = [1.15, 0.7, 0.85, 1, 1.3][level] ?? 1;
     }
     const dark = phase === "dark";
     const over = phase === "won" || phase === "lost";
+    const party = level === 3;
+    if (phase === "lift") {
+      // lift music: the music box, slow and centred, and the car humming
+      for (const n of ["carnival", "flicker", "drone", "chase", "wind"] as const) this.loop(n, 0, 0.8);
+      this.loop("hum", 0.1, 0.5);
+      this.loop("musicbox", 0.35, 1);
+      const mb = this.loops.get("musicbox");
+      if (mb) {
+        mb.el.playbackRate = 0.8;
+        if (mb.pan) mb.pan.pan.value = 0;
+      }
+      this.boxSeen = this.now;
+      return;
+    }
     // the hum stutters with the dying lights (re-rolled ~8 times a second, not every frame)
     if (phase !== "flicker" || this.now > this.humAt) {
       this.humAt = this.now + 0.12;
-      this.loop("hum", phase === "lights" || phase === "mapping" ? 0.22 : phase === "flicker" ? (Math.random() < 0.25 ? 0 : 0.22) : 0, 0.1);
+      const lit = phase === "lights" || phase === "mapping";
+      // Level 0 IS the hum: it never stops, and it buzzes louder near a ticket piece
+      const base = level === 0 ? (dark ? 0.2 + hum * 0.8 : 0.3) : level === 2 && dark ? 0.08 : lit ? 0.22 : 0;
+      this.loop("hum", phase === "flicker" ? (Math.random() < 0.25 ? 0 : 0.22) : base, 0.1);
+      const h = this.loops.get("hum");
+      if (h && level === 0) h.el.playbackRate = 1 + hum * 0.12;
     }
-    this.loop("carnival", over ? 0 : phase === "mapping" ? 0.12 : phase === "lights" ? 0.3 : phase === "flicker" ? 0.32 : 0, 1.2);
+    this.loop("carnival", over || !party ? 0 : phase === "mapping" ? 0.12 : phase === "lights" ? 0.3 : phase === "flicker" ? 0.32 : 0, 1.2);
     this.loop("flicker", phase === "flicker" ? 0.35 : 0, 0.3);
-    this.loop("drone", dark ? 0.45 + danger * 0.25 : 0, 2);
-    // the base layer under everything at night: wind moving through the empty hall
-    this.loop("wind", dark ? 0.16 : phase === "flicker" ? 0.08 : 0, 3);
-    // chase music swells as a guest closes in
-    this.loop("chase", dark && danger > 0.25 ? Math.min(0.75, (danger - 0.25) * 1.4) : 0, danger > 0.25 ? 0.8 : 2.5);
-    if (carnival && phase === "flicker") {
+    this.loop("drone", dark ? (level === 0 ? 0.25 : 0.45) + danger * 0.25 : 0, 2);
+    // the base layer under everything at night: wind through the empty halls (the caves are windiest)
+    this.loop("wind", dark ? (level === 1 ? 0.3 : level === 0 ? 0.05 : 0.16) : phase === "flicker" ? 0.08 : 0, 3);
+    // chase music swells as something closes in; on Level 4 it never quite stops
+    const chase = dark && danger > 0.25 ? Math.min(0.75, (danger - 0.25) * 1.4) : 0;
+    this.loop("chase", Math.max(chase, dark && level === 4 ? 0.3 : 0), danger > 0.25 ? 0.8 : 2.5);
+    if (carnival && phase === "flicker" && party) {
       // the funfair music winds down like a dying record player
       // (a few times a second, not every frame: each change restarts the browser's resampler)
       if (this.now > this.rateAt) {
@@ -220,12 +244,52 @@ export class Sound {
     // music box fades out if no guest has been heard for a moment
     if (this.now - this.boxSeen > 1.2) this.loop("musicbox", 0, 1.5);
 
-    // Night ambience: something giggles, whispers or runs past, somewhere around you.
+    // Night ambience, per level, somewhere around you.
     if (dark && this.now > this.nextAmb) {
       this.nextAmb = this.now + 9 + Math.random() * 14 - danger * 5;
-      const pick = (["giggle", "reversedlaugh", "whisper", "childwhisper", "footsteps", "giggle", "distlaugh", "slam"] as const)[Math.floor(Math.random() * 8)];
-      this.play(pick, { vol: (pick === "slam" ? 0.22 : 0.28) + Math.random() * 0.2, pan: Math.random() * 2 - 1, verb: 0.9, rate: 0.9 + Math.random() * 0.15 });
+      const pan = Math.random() * 2 - 1;
+      if (level === 1) {
+        // water dripping in the dark: a few high plinks with a long echo
+        const n = 1 + Math.floor(Math.random() * 3);
+        for (let i = 0; i < n; i++) this.drip(pan, i * (0.25 + Math.random() * 0.5));
+        this.nextAmb = this.now + 3 + Math.random() * 6;
+        if (Math.random() < 0.3) this.play("whisper", { vol: 0.2, pan, verb: 1, rate: 0.7 });
+      } else if (level === 2) {
+        // a car alarm far away, a door slamming on another floor, an engine turning over
+        const r = Math.random();
+        if (r < 0.35) for (let i = 0; i < 6; i++) this.tone(i % 2 ? 1250 : 950, 0.18, { type: "square", vol: 0.012, delay: i * 0.22, pan });
+        else if (r < 0.7) this.play("slam", { vol: 0.25, pan, verb: 1, rate: 0.6 });
+        else this.tone(55, 2.2, { type: "sawtooth", vol: 0.05, to: 90, pan, attack: 0.4 });
+      } else if (level === 0) {
+        const pick = (["footsteps", "whisper", "slam"] as const)[Math.floor(Math.random() * 3)];
+        this.play(pick, { vol: 0.18 + Math.random() * 0.1, pan, verb: 1, rate: 0.75 });
+      } else if (level === 4) {
+        this.play(Math.random() < 0.5 ? "footsteps" : "growl", { vol: 0.3, pan, verb: 0.7, rate: 1.2 });
+        this.nextAmb = this.now + 5 + Math.random() * 6;
+      } else {
+        const pick = (["giggle", "reversedlaugh", "whisper", "childwhisper", "footsteps", "giggle", "distlaugh", "slam"] as const)[Math.floor(Math.random() * 8)];
+        this.play(pick, { vol: (pick === "slam" ? 0.22 : 0.28) + Math.random() * 0.2, pan, verb: 0.9, rate: 0.9 + Math.random() * 0.15 });
+      }
     }
+  }
+
+  private level = 3;
+
+  /** One drop of water in a cave: a short pitch-falling plink. */
+  private drip(pan: number, delay: number) {
+    const f = 1400 + Math.random() * 1600;
+    this.tone(f, 0.09, { type: "sine", vol: 0.05, to: f * 0.55, pan, delay });
+  }
+
+  /** The Lift: a bell ding as the doors open or close. */
+  ding() {
+    this.tone(1318, 1.4, { type: "sine", vol: 0.12 });
+    this.tone(1046, 1.8, { type: "sine", vol: 0.1, delay: 0.35 });
+  }
+
+  /** The lift car straining upward: a low rising groan. */
+  liftRumble() {
+    this.tone(40, 9, { type: "sawtooth", vol: 0.04, to: 70, attack: 1.2 });
   }
 
   /**

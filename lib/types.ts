@@ -1,7 +1,8 @@
 import type { MoveMode, Settings } from "./config";
 import type { LatLon } from "./geo";
 
-export type ItemKind = "coin" | "bigcoin" | "battery" | "ticket";
+/** "piece" (Level 0) and "crystal" (Level 1) count as golden tickets too. */
+export type ItemKind = "coin" | "bigcoin" | "battery" | "ticket" | "piece" | "crystal";
 
 export interface Item {
   id: string;
@@ -26,15 +27,20 @@ export interface Room {
 
 export interface Booth {
   id: string;
+  /** "pay": a car park pay machine that prints a ticket for coins (Level 2). Default: a prize booth. */
+  kind?: "prize" | "pay";
+  /** a pay machine that already printed its ticket */
+  used?: boolean;
   x: number;
   y: number;
   z?: number;
 }
 
-export type MonsterState = "away" | "roam" | "hunt" | "lit" | "lure" | "popped";
+/** investigate: going to something it heard. search: looking around where it lost you. ceiling: a Crawler waiting above. */
+export type MonsterState = "away" | "roam" | "hunt" | "lit" | "lure" | "popped" | "investigate" | "search" | "ceiling";
 
 /** What kind of party guest: the classic one, a fast clown, or a ghost that drifts through walls. */
-export type MonsterKind = "guest" | "clown" | "ghost";
+export type MonsterKind = "guest" | "clown" | "ghost" | "bacteria" | "crawler" | "headlights" | "runner";
 
 export interface Monster {
   id: string;
@@ -54,6 +60,12 @@ export interface Monster {
   wy: number;
   respawnAt: number;
   z?: number;
+  /** last place it saw or heard its prey, and when (host only, -99 = nothing) */
+  lx?: number;
+  ly?: number;
+  lt?: number;
+  /** seconds left in a search / on the ceiling */
+  timer?: number;
 }
 
 export interface Player {
@@ -80,9 +92,16 @@ export interface Player {
   combo: number;
   lastCoinT: number;
   connected: boolean;
+  /** how loud this player's microphone is right now, 0..1 (0 when the mic is off) */
+  noise?: number;
+  /** walking speed (m/s, smoothed, host only) */
+  speed?: number;
+  /** seconds this player has stood still (host only) */
+  still?: number;
 }
 
-export type Phase = "mapping" | "lights" | "flicker" | "dark" | "won" | "lost";
+/** "lift": everyone is in the Lift, going to the next level. */
+export type Phase = "mapping" | "lights" | "flicker" | "dark" | "lift" | "won" | "lost";
 
 export type EventKind =
   | "coin"
@@ -106,7 +125,12 @@ export type EventKind =
   | "lost"
   | "join"
   | "leave"
-  | "mapdone";
+  | "mapdone"
+  | "liftgo"
+  | "level"
+  | "relay"
+  | "noise"
+  | "setlift";
 
 export interface GameEvent {
   seq: number;
@@ -136,6 +160,12 @@ export interface GameState {
   coins: number; // team wallet
   tickets: number;
   escape: number;
+  /** the level being played (lib/levels.ts) */
+  level: number;
+  /** where the Lift stands (the calibration spot unless moved while mapping) */
+  lift: { x: number; y: number; z?: number };
+  /** Level 4: when the current ticket disappears */
+  due?: number;
   players: Record<string, Player>;
   monsters: Monster[];
   items: Item[];
@@ -157,7 +187,7 @@ export interface LobbyPlayer {
 // ---- network messages ----
 export type ClientMsg =
   | { type: "hello"; id: string; name: string }
-  | { type: "in"; x: number; y: number; z: number; heading: number; flash: boolean }
+  | { type: "in"; x: number; y: number; z: number; heading: number; flash: boolean; n?: number }
   | { type: "act"; a: ActionKind; id?: string }
   | { type: "ping" };
 
@@ -168,4 +198,4 @@ export type HostMsg =
   | { type: "snap"; state: Omit<GameState, "crumbs"> & { crumbs?: GameState["crumbs"] } }
   | { type: "kick"; reason: string };
 
-export type ActionKind = "unlock" | "booth" | "popper" | "revive" | "finishmap";
+export type ActionKind = "unlock" | "booth" | "popper" | "revive" | "finishmap" | "setlift" | "pay";
