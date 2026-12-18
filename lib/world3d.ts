@@ -9,6 +9,7 @@
 // to a second at the jumpscare and when the flashlight came on. Every shader is built while the game
 // loads instead (warmUp).
 import * as THREE from "three";
+import { paintLift } from "./render";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { GRAB_TIME, LIGHT_CONE, POP_TIME, scaleOf } from "./config";
 import type { CamBasis } from "./camera";
@@ -668,69 +669,22 @@ export class World3D {
   }
 
   /**
-   * The Lift: a steel frame with two sliding doors, a floor indicator above and a call lamp.
-   * Inside: a warm, slightly too bright car. It's where every level starts and ends.
+   * The Lift: flat, a card that always turns to face you (lib/render.ts paintLift draws it: frame, floor
+   * number, lamp, doors, the lit car inside). It's the middle of the map, where every level starts and ends.
    */
   private makeLift() {
-    // the Lift spot is the middle of the car; the doors are in front of it (local +z), the back wall behind
     const g = new THREE.Group();
-    const steel = (this.mat.liftSteel ??= new THREE.MeshStandardMaterial({ color: "#8d9096", metalness: 1, roughness: 0.32 }));
-    const frame = (this.mat.liftFrame ??= new THREE.MeshStandardMaterial({ color: "#2a2b2e", metalness: 0.6, roughness: 0.5 }));
-    const wall = (this.mat.liftWall ??= new THREE.MeshStandardMaterial({ color: "#6e5a3c", roughness: 0.7, metalness: 0.2, side: THREE.DoubleSide }));
-    const panel = (this.mat.liftPanel ??= new THREE.MeshBasicMaterial({ color: "#fff1cc" }));
-    this.mat.liftGo ??= new THREE.MeshBasicMaterial({ color: "#4dff88" });
-    this.mat.liftStop ??= new THREE.MeshBasicMaterial({ color: "#ff4030" });
-    const F = 0.75; // the doors' distance in front of the spot
-    const post = this.g("liftPost", () => new THREE.BoxGeometry(0.16, 2.3, 0.22));
-    for (const x of [-0.88, 0.88]) {
-      const p = new THREE.Mesh(post, frame);
-      p.position.set(x, 1.15, F);
-      g.add(p);
-    }
-    const top = new THREE.Mesh(this.g("liftTop", () => new THREE.BoxGeometry(1.92, 0.4, 0.22)), frame);
-    top.position.set(0, 2.5, F);
-    g.add(top);
-    // the car: back and side walls, a ceiling light; you stand in it at the start of every level
-    const sideG = this.g("liftSide", () => new THREE.PlaneGeometry(1.6, 2.3));
-    for (const x of [-0.8, 0.8]) {
-      const sd = new THREE.Mesh(sideG, wall);
-      sd.rotation.y = Math.PI / 2;
-      sd.position.set(x, 1.15, F - 0.8);
-      g.add(sd);
-    }
-    const backW = new THREE.Mesh(this.g("liftBack", () => new THREE.PlaneGeometry(1.6, 2.3)), wall);
-    backW.position.set(0, 1.15, F - 1.6);
-    g.add(backW);
-    const light = new THREE.Mesh(this.g("liftLight", () => new THREE.PlaneGeometry(0.8, 0.5).rotateX(Math.PI / 2)), panel);
-    light.position.set(0, 2.29, F - 0.8);
-    g.add(light);
-    // the doors (slide sideways: see render)
-    const doorG = this.g("liftDoor", () => new THREE.BoxGeometry(0.8, 2.2, 0.05));
-    for (const [name, x] of [["doorL", -0.4], ["doorR", 0.4]] as const) {
-      const d = new THREE.Mesh(doorG, steel);
-      d.name = name;
-      d.position.set(x, 1.1, F + 0.02);
-      g.add(d);
-    }
-    // the floor counter above the doors, and the call lamp beside them (both outside)
-    const floor = new THREE.Mesh(this.g("liftFloorSign", () => new THREE.PlaneGeometry(0.34, 0.26)), this.floorMat(0));
-    floor.name = "floor";
-    floor.position.set(0, 2.5, F + 0.115);
-    g.add(floor);
-    const plate = new THREE.Mesh(this.g("liftPlate", () => new THREE.BoxGeometry(0.14, 0.3, 0.02)), steel);
-    plate.position.set(1.08, 1.2, F);
-    const lamp = new THREE.Mesh(this.g("liftLamp", () => new THREE.CircleGeometry(0.05, 16)), this.mat.liftStop);
-    lamp.name = "lamp";
-    lamp.position.set(0, 0, 0.012);
-    plate.add(lamp);
-    g.add(plate);
-    g.add(this.blob(2.6, 0.5));
+    const card = new THREE.Mesh(this.g("liftCard", () => new THREE.PlaneGeometry(2.0, 2.78).translate(0, 1.39, 0)), this.liftMat(0, false, true));
+    card.name = "card";
+    g.add(card, this.blob(2.4, 0.5));
     return g;
   }
 
-  /** The Lift's floor counter showing a level number (a texture per level, made once). */
-  private floorMat(level: number) {
-    return (this.mat[`floor${level}`] ??= new THREE.MeshBasicMaterial({ map: signTex(String(level), "#140604", "#ff5a3a", 128, 96) }));
+  /** The Lift's picture for one state (level, can go up, doors open), drawn once and kept. */
+  private liftMat(level: number, exit: boolean, open: boolean) {
+    return (this.mat[`lift${level}${exit ? "x" : ""}${open ? "o" : ""}`] ??= new THREE.MeshBasicMaterial({
+      map: tex(256, 356, (c, w, h) => paintLift(c, w, h, { level, exit, open })), transparent: true, alphaTest: 0.5,
+    }));
   }
 
   /** Level 0: half of a torn golden ticket hanging in the air. */
@@ -951,20 +905,11 @@ export class World3D {
       const x = L.x - mx, z = my - L.y;
       const g = this.slot("lift", "lift", () => this.makeLift());
       g.position.set(x, L.z ?? 0, z);
-      // the doors face the landmark everyone aims at (north) on the start spot; a Lift moved while mapping
-      // faces back toward the start spot
-      const far = Math.hypot(L.x, L.y) > 1;
-      g.rotation.y = far ? Math.atan2(-L.x, L.y) : Math.PI;
-      const open = s.phase === "lift" ? 0 : 1;
-      for (const side of ["doorL", "doorR"]) {
-        const d = g.getObjectByName(side)!;
-        const want = (side === "doorL" ? -1 : 1) * (0.28 + 0.52 * open);
-        d.position.x += (want - d.position.x) * Math.min(1, dt * 1.5);
-      }
-      const lamp = g.getObjectByName("lamp") as THREE.Mesh;
-      lamp.material = s.exit ? this.mat.liftGo : this.mat.liftStop;
-      const fl = g.getObjectByName("floor") as THREE.Mesh;
-      fl.material = this.floorMat(s.level);
+      // flat, always turned to face you
+      const e = this.cam.matrixWorld.elements;
+      g.rotation.y = Math.atan2(e[12] - x, e[14] - z);
+      const card = g.getObjectByName("card") as THREE.Mesh;
+      card.material = this.liftMat(s.level, !!s.exit, s.phase !== "lift");
     }
     s.decoys.forEach((dc, i) => {
       const x = dc.x - mx, z = my - dc.y;

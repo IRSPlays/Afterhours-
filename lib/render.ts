@@ -352,30 +352,99 @@ function drawBooth(v: View, x: number, y: number, s: number, t: number, d: numbe
   ctx.restore();
 }
 
-function drawExit(v: View, x: number, y: number, s: number, t: number, d: number) {
+/**
+ * The Lift, drawn flat: a steel frame, the floor number and a lamp over the doors (green once it can take
+ * you up), and the warm lit car inside when the doors are open. Fills (0,0)-(w,h). Used by the 2D view and,
+ * as a texture on a flat card that always faces you, by the 3D view.
+ */
+export function paintLift(c: CanvasRenderingContext2D, w: number, h: number, o: { level: number; exit: boolean; open: boolean; font?: string }) {
+  const font = o.font ?? "Impact, sans-serif";
+  c.save();
+  c.clearRect(0, 0, w, h);
+  // the frame
+  const fr = c.createLinearGradient(0, 0, w, 0);
+  fr.addColorStop(0, "#1d1e20"); fr.addColorStop(0.5, "#3a3c40"); fr.addColorStop(1, "#1d1e20");
+  c.fillStyle = fr;
+  c.fillRect(0, 0, w, h);
+  const top = h * 0.15, L = w * 0.09, R = w * 0.91, ow = R - L;
+  // inside the car: warm, a little too bright
+  if (o.open) {
+    const g = c.createLinearGradient(0, top, 0, h);
+    g.addColorStop(0, "#fff4d6"); g.addColorStop(0.55, "#e2c48a"); g.addColorStop(1, "#7a5f34");
+    c.fillStyle = g;
+    c.fillRect(L, top, ow, h - top);
+    // the back wall's panels and handrail, the floor
+    c.strokeStyle = "rgba(90,64,30,0.45)";
+    c.lineWidth = w * 0.012;
+    for (let i = 1; i < 3; i++) c.strokeRect(L + ow * 0.2 + (i - 1) * ow * 0.32, top + (h - top) * 0.12, ow * 0.28, (h - top) * 0.6);
+    c.fillStyle = "#c9a35a";
+    c.fillRect(L + ow * 0.16, top + (h - top) * 0.5, ow * 0.68, h * 0.018);
+    c.fillStyle = "#4a3a22";
+    c.fillRect(L, h - (h - top) * 0.1, ow, (h - top) * 0.1);
+    c.fillStyle = "#0d2a16";
+    c.fillRect(w * 0.3, top + (h - top) * 0.26, w * 0.4, h * 0.075);
+    c.fillStyle = "#4dff88";
+    c.font = `${h * 0.05}px ${font}`;
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.fillText("SAFE INSIDE", w / 2, top + (h - top) * 0.32);
+  }
+  // the doors: brushed steel, pushed to the sides when open
+  const dw = o.open ? ow * 0.13 : ow / 2;
+  for (const left of [true, false]) {
+    const x = left ? L : R - dw;
+    const g = c.createLinearGradient(x, 0, x + dw, 0);
+    g.addColorStop(0, "#6b6f74"); g.addColorStop(0.35, "#b5babe"); g.addColorStop(0.7, "#7d8186"); g.addColorStop(1, "#5a5e62");
+    c.fillStyle = g;
+    c.fillRect(x, top, dw, h - top);
+    c.fillStyle = "rgba(0,0,0,0.25)";
+    for (let i = 0; i < 6; i++) c.fillRect(x + (dw * i) / 6, top, 1, h - top);
+    c.fillStyle = "#16171a";
+    c.fillRect(left ? x + dw - w * 0.012 : x, top, w * 0.012, h - top);
+    c.fillStyle = "#3a3d40";
+    c.fillRect(x, h - (h - top) * 0.1, dw, (h - top) * 0.1);
+  }
+  // the header: LIFT, the floor number, the lamp
+  c.fillStyle = "#0c0c0d";
+  c.fillRect(0, 0, w, top);
+  c.fillStyle = "#140604";
+  c.fillRect(w * 0.38, top * 0.12, w * 0.24, top * 0.76);
+  c.fillStyle = "#ff5a3a";
+  c.shadowColor = "#ff5a3a";
+  c.shadowBlur = w * 0.04;
+  c.font = `${top * 0.7}px ${font}`;
+  c.textAlign = "center";
+  c.textBaseline = "middle";
+  c.fillText(String(o.level), w / 2, top * 0.54);
+  c.shadowBlur = 0;
+  c.fillStyle = "#9a9a9a";
+  c.font = `${top * 0.36}px ${font}`;
+  c.fillText("LIFT", w * 0.2, top * 0.54);
+  const lamp = o.exit ? "#4dff88" : "#ff4030";
+  c.fillStyle = lamp;
+  c.shadowColor = lamp;
+  c.shadowBlur = w * 0.05;
+  c.beginPath();
+  c.arc(w * 0.8, top * 0.5, top * 0.2, 0, Math.PI * 2);
+  c.fill();
+  c.shadowBlur = 0;
+  // once it can take you up, the whole frame glows green
+  if (o.exit) {
+    c.strokeStyle = "#4dff88";
+    c.lineWidth = w * 0.03;
+    c.strokeRect(w * 0.015, w * 0.015, w - w * 0.03, h - w * 0.03);
+  }
+  c.restore();
+}
+
+/** The Lift in the 2D view (no WebGL): the flat drawing, standing on the floor where it is. */
+function drawLift2D(v: View, x: number, y: number, size: number, level: number, exit: boolean, open: boolean) {
+  const H = size, W = H * 0.72;
   const ctx = v.ctx;
-  const w = s * 0.7, h = s;
   ctx.save();
-  ctx.translate(x, y);
-  // beam into the sky
-  const g = ctx.createLinearGradient(0, -h * 4, 0, 0);
-  g.addColorStop(0, "rgba(80,255,140,0)");
-  g.addColorStop(1, "rgba(80,255,140,0.35)");
-  ctx.fillStyle = g;
-  ctx.fillRect(-w * 0.4, -h * 4, w * 0.8, h * 4);
-  ctx.fillStyle = "#0b1a10";
-  ctx.fillRect(-w / 2, -h, w, h);
-  glow(ctx, "#4dff88", 30 + Math.sin(t * 4) * 10);
-  ctx.fillStyle = "#c6ffd9";
-  ctx.fillRect(-w * 0.4, -h * 0.92, w * 0.8, h * 0.9);
-  ctx.fillStyle = "#1fcf5a";
-  ctx.fillRect(-w * 0.45, -h * 1.22, w * 0.9, h * 0.2);
-  ctx.shadowBlur = 0;
-  ctx.fillStyle = "#eafff0";
-  ctx.font = `${h * 0.17}px ${v.fonts.display}`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText("EXIT", 0, -h * 1.12);
+  ctx.translate(x - W / 2, y - H);
+  ctx.scale(W / 256, H / 356);
+  paintLift(ctx, 256, 356, { level, exit, open, font: v.fonts.display });
   ctx.restore();
 }
 
@@ -807,9 +876,10 @@ export function drawWorld(v: View) {
     if (!p.visible || p.d > 90) continue;
     list.push({ d: p.d, box: boxOf(p, 36, 0.8), draw: () => drawBooth(v, p.x, p.y, Math.max(p.size, 36), t, p.d, lightAt(v, p.rel, p.d) + 0.3) });
   }
-  if (s.exit && !v.three) {
-    const p = project(v, s.exit, 2.6);
-    if (p.visible) list.push({ d: p.d, draw: () => drawExit(v, p.x, p.y, Math.max(p.size, 40), t, p.d) });
+  // the Lift, always there (home): flat, like everything in this view
+  if (s.lift && s.phase !== "mapping" && !v.three) {
+    const p = project(v, s.lift, 2.8);
+    if (p.visible) list.push({ d: p.d, draw: () => drawLift2D(v, p.x, p.y, Math.max(p.size, 46), s.level, !!s.exit, s.phase !== "lift") });
   }
   for (const dcy of v.three ? [] : s.decoys) {
     const p = project(v, dcy, 0.6);
@@ -1094,8 +1164,31 @@ export function drawRadar(v: View, o?: { ctx: CanvasRenderingContext2D; cx: numb
   for (const r of s.rooms) dot(r.x, r.y, r.unlocked ? "#ffcf6e" : "#a89a72", 3.5, "sq");
   for (const b of s.booths) if (!b.used) dot(b.x, b.y, b.kind === "pay" ? "#ffb347" : "#ff6b81", 3.5, "sq");
   // the Lift, always: home
-  if (s.lift && s.phase !== "mapping") dot(s.lift.x, s.lift.y, s.exit ? "#4dff88" : "#8a8a8a", 4.5, "sq");
-  if (s.exit) dot(s.exit.x, s.exit.y, "#4dff88", 5 + Math.sin(t * 5), "sq");
+  if (s.lift && s.phase !== "mapping") {
+    // a little Lift: frame, two doors, an up arrow; pinned to the edge when it's out of range; green and
+    // pulsing once it can take you up
+    const p = toScreen(s.lift.x, s.lift.y);
+    const len = Math.hypot(p.x, p.y);
+    if (len > R - 9) { p.x *= (R - 9) / len; p.y *= (R - 9) / len; }
+    const col = s.exit ? "#4dff88" : o ? `rgb(${o.scr ?? "255,181,71"})` : "#d8d8d8";
+    const k = s.exit ? 1.15 + Math.sin(t * 5) * 0.15 : 1;
+    const bw = 6 * k, bh = 8 * k;
+    ctx.fillStyle = "rgba(0,0,0,0.75)";
+    ctx.fillRect(p.x - bw - 1.5, p.y - bh - 1.5, bw * 2 + 3, bh * 2 + 3);
+    ctx.strokeStyle = col;
+    ctx.fillStyle = col;
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(p.x - bw, p.y - bh, bw * 2, bh * 2);
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y - bh * 0.35);
+    ctx.lineTo(p.x, p.y + bh);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y - bh * 0.95);
+    ctx.lineTo(p.x - bw * 0.5, p.y - bh * 0.45);
+    ctx.lineTo(p.x + bw * 0.5, p.y - bh * 0.45);
+    ctx.fill();
+  }
   for (const pl of Object.values(s.players)) if (pl.id !== v.myId) dot(pl.x, pl.y, pl.down ? "#ff4fa3" : pl.color, 4, "tri");
   if (s.phase === "dark") {
     for (const m of s.monsters) {
