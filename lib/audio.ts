@@ -513,6 +513,25 @@ export class Sound {
     this.play("growl", { vol: 0.55, pan, verb: 0.6, rate: 0.9 + Math.random() * 0.2 });
   }
 
+  /**
+   * Something close by, heard from its direction (call it now and then while one is near):
+   * the Bacteria's wet, uneven steps, a Crawler's skittering, the Headlights' engine, the Runner's feet.
+   */
+  presence(kind: string, pan: number, vol: number) {
+    const p = Math.max(-1, Math.min(1, pan));
+    if (kind === "bacteria") {
+      this.play("footsteps", { vol: vol * 0.7, pan: p, verb: 0.8, rate: 0.6 + Math.random() * 0.15 });
+      if (Math.random() < 0.4) for (let i = 0; i < 3; i++) this.tone(200 + Math.random() * 300, 0.03, { type: "square", vol: vol * 0.04, pan: p, delay: i * 0.05 });
+    } else if (kind === "crawler") {
+      const n = 4 + Math.floor(Math.random() * 5);
+      for (let i = 0; i < n; i++) this.tone(900 + Math.random() * 1400, 0.025, { type: "square", vol: vol * 0.05, pan: p, delay: i * (0.04 + Math.random() * 0.05) });
+    } else if (kind === "headlights") {
+      this.tone(48 + Math.random() * 8, 0.9, { type: "sawtooth", vol: vol * 0.12, pan: p, to: 44, attack: 0.15 });
+    } else if (kind === "runner") {
+      this.play("footsteps", { vol: vol * 0.9, pan: p, verb: 0.4, rate: 1.4 });
+    }
+  }
+
   /** The guests' music box, coming from where the nearest guest is. Call it repeatedly while one is near. */
   musicBox(pan: number, vol: number) {
     const l = this.loops.get("musicbox");

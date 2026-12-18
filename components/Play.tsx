@@ -33,6 +33,25 @@ function coverFov(v: HTMLVideoElement | null, w: number, h: number, half = 34) {
   return (2 * Math.atan(tanW * visible) * 180) / Math.PI;
 }
 
+/** Average brightness of the camera picture, 0..1 (a tiny 8×8 copy, twice a second). */
+let lumCanvas: HTMLCanvasElement | null = null;
+function sampleLuma(v: HTMLVideoElement): number | null {
+  if (!v.videoWidth) return null;
+  lumCanvas ??= document.createElement("canvas");
+  lumCanvas.width = lumCanvas.height = 8;
+  const c = lumCanvas.getContext("2d", { willReadFrequently: true });
+  if (!c) return null;
+  try {
+    c.drawImage(v, 0, 0, 8, 8);
+    const d = c.getImageData(0, 0, 8, 8).data;
+    let sum = 0;
+    for (let i = 0; i < d.length; i += 4) sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+    return sum / (64 * 255);
+  } catch {
+    return null;
+  }
+}
+
 interface Hud {
   phase: Phase;
   clock: string;
@@ -348,7 +367,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
   const [bump, setBump] = useState(0);
 
   const flash = useRef(false);
-  const local = useRef({ x: 0, y: 0, z: 0, simHeading: 0, joy: { x: 0, y: 0 }, gpsSeen: -1, distSeen: -1, tx: 0, ty: 0, keys: new Set<string>(), pfOn: false, drift: 0, lastT: -1, lastTAt: 0, hunters: new Set<string>(), sx: 0, sy: 0, run: 0, slowAt: 0 });
+  const local = useRef({ x: 0, y: 0, z: 0, simHeading: 0, joy: { x: 0, y: 0 }, gpsSeen: -1, distSeen: -1, tx: 0, ty: 0, keys: new Set<string>(), pfOn: false, drift: 0, lastT: -1, lastTAt: 0, hunters: new Set<string>(), sx: 0, sy: 0, run: 0, slowAt: 0, lumAt: 0, lum: 0.5 });
   const pf = useRef(new PathFilter());
   const calSrc = useRef<"gyro" | "compass" | "sim" | null>(null);
   const particles = useRef<Particle[]>([]);
@@ -754,18 +773,26 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       sensors.setTorch(flashOn && dark);
 
       // --- nearest threat
-      let nearest: { d: number; rel: number } | null = null;
+      let nearest: { d: number; rel: number; kind: MonsterKind } | null = null;
       if (dark) {
         for (const m of s.monsters) {
           if (m.state === "popped" || m.state === "away") continue;
           const d = dist(L, m);
-          if (!nearest || d < nearest.d) nearest = { d, rel: angleDiff(heading, bearing(L, m)) };
+          if (!nearest || d < nearest.d) nearest = { d, rel: angleDiff(heading, bearing(L, m)), kind: m.kind };
         }
       }
       const sk = scaleOf(s.settings.radius);
       const house = s.settings.space === "house";
       const near = house ? 6.5 : 18 * Math.max(sk, 0.5);
       const LV = levelOf(s.level);
+
+      // --- light matching: the 3D layer's exposure follows how bright the real room is
+      if (sensors.stream && video.current && nowMs - L.lumAt > 500) {
+        L.lumAt = nowMs;
+        const lum = sampleLuma(video.current);
+        if (lum !== null) L.lum += (lum - L.lum) * 0.5;
+      }
+      if (world3d.current) world3d.current.exposure = sensors.stream ? clamp(0.55 + L.lum * 0.9, 0.55, 1.3) : 1;
 
       // --- the microphone (only a loudness number is sent)
       session.noise = s.settings.mic && dark ? micLevel(dt) : 0;
@@ -926,8 +953,15 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       const hear = house ? 14 : 38 * Math.max(sk, 0.5);
       if (nearest && nearest.d < hear && now > T.note) {
         const pan = Math.sin((nearest.rel * Math.PI) / 180);
-        sound.musicBox(pan, Math.pow(1 - nearest.d / hear, 1.5) * 0.55);
-        T.note = now + 0.28 + (nearest.d / hear) * 0.45;
+        const vol = Math.pow(1 - nearest.d / hear, 1.5) * 0.55;
+        // the party's guests bring their music box; everything else is heard by its own sound
+        if (LV.n === 3) {
+          sound.musicBox(pan, vol);
+          T.note = now + 0.28 + (nearest.d / hear) * 0.45;
+        } else {
+          sound.presence(nearest.kind, pan, vol * 1.6);
+          T.note = now + (nearest.kind === "runner" ? 0.5 : nearest.kind === "headlights" ? 0.85 : 1.1) + (nearest.d / hear) * 1.2;
+        }
       }
       if (nearest && nearest.d < near && now > T.beat) {
         sound.heartbeat(0.3 + 0.4 * danger);

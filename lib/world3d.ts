@@ -14,7 +14,7 @@ import { GRAB_TIME, LIGHT_CONE, POP_TIME, scaleOf } from "./config";
 import type { CamBasis } from "./camera";
 import { poseOf, type DepthFrame } from "./camdepth";
 import type { GameState, MonsterKind } from "./types";
-import { loadBody, makeCreature, resetCreatureKit, Crawler, Headlights, Stalker, type Creature } from "./creatures";
+import { ALL_MODEL_FILES, faceHeight, loadModel, makeCreature, resetCreatureKit, Headlights, ModelCreature, type Creature, type ModelKind } from "./creatures";
 import { levelOf } from "./levels";
 import { Pooper, pooperKit } from "./pooper";
 import { perf, RES_K } from "./perf";
@@ -278,6 +278,7 @@ export class World3D {
   });
   private depthQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.depthMat);
   private jumpP: Creature | null = null;
+  private jumpV = new THREE.Vector3();
   private jumpKind: MonsterKind | null = null;
   private lvlSky = new THREE.Color();
   private blurMat: THREE.MeshBasicMaterial;
@@ -287,6 +288,8 @@ export class World3D {
   private turn = 0; // smoothed camera turn speed, rad/s
   /** Motion blur on/off (HIGH only; the game turns it off with LOW). */
   blur = true;
+  /** follows the real room's brightness (Play.tsx samples the camera) */
+  exposure = 1;
   private jumpRig = new THREE.Group();
   private jumpLight: THREE.PointLight;
   private jumpVeil: THREE.Mesh;
@@ -441,27 +444,28 @@ export class World3D {
   private warmUp() {
     const warm = new THREE.Group();
     const p = new Pooper("#ff4fa3", 1, this.low);
-    const crawl = new Crawler(1), lamps = new Headlights(2), stand = new Stalker("bacteria", 3);
-    warm.add(p.root, this.makeBattery(), this.makeTicket(), this.makeDoor(), this.makeBooth(), this.makeLift(), this.makePopper(), this.makePiece(), this.makeCrystal(), this.makeMachine(), crawl.root, lamps.root, stand.root);
-    // the humanoid body loads in the background: build its shaders out of sight as soon as it's here
-    loadBody(() => {
-      if (this.disposed) return;
-      const a = new Stalker("bacteria", 1), b = new Stalker("runner", 2);
-      const g = new THREE.Group();
-      g.add(a.root, b.root);
-      g.visible = false;
-      this.scene.add(g);
-      const clean = () => {
-        g.removeFromParent();
-        a.dispose();
-        b.dispose();
-      };
-      try {
-        this.r.compileAsync(this.scene, this.cam).then(clean, clean);
-      } catch {
-        clean();
-      }
-    });
+    const lamps = new Headlights(2), stand = new ModelCreature("bacteria", 3);
+    warm.add(p.root, this.makeBattery(), this.makeTicket(), this.makeDoor(), this.makeBooth(), this.makeLift(), this.makePopper(), this.makePiece(), this.makeCrystal(), this.makeMachine(), lamps.root, stand.root);
+    // the monster models load in the background: build each one's shaders out of sight as soon as it's here
+    const kindsOf: Record<string, ModelKind[]> = { bacteria: ["bacteria"], crawler: ["crawler"], runner: ["runner"], partygoer: ["guest", "clown"] };
+    for (const file of ALL_MODEL_FILES)
+      loadModel(file, () => {
+        if (this.disposed) return;
+        const made = (kindsOf[file] ?? []).map((k, i) => new ModelCreature(k, i + 1));
+        const g = new THREE.Group();
+        made.forEach((c) => g.add(c.root));
+        g.visible = false;
+        this.scene.add(g);
+        const clean = () => {
+          g.removeFromParent();
+          made.forEach((c) => c.dispose());
+        };
+        try {
+          this.r.compileAsync(this.scene, this.cam).then(clean, clean);
+        } catch {
+          clean();
+        }
+      });
     // the ghost's see-through materials (their own shader, so they must be built now too)
     warm.add(new THREE.Mesh(this.ghostBody(), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false })));
     warm.add(new THREE.Mesh(this.g("ghostEye", () => new THREE.SphereGeometry(0.06, 8, 6)), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false })));
@@ -485,6 +489,7 @@ export class World3D {
       }
       warm.removeFromParent();
       p.dispose();
+      stand.dispose();
       this.ready = true;
     };
     try {
@@ -822,6 +827,7 @@ export class World3D {
     const reach = 24 * Math.max(scaleOf(s.settings.radius), 0.5);
 
     // ---- lighting for the moment
+    this.r.toneMappingExposure += (this.exposure - this.r.toneMappingExposure) * Math.min(1, dt * 2);
     const flicker = s.phase === "flicker";
     if (flicker && Math.random() < 0.12) this.flick = Math.random() < 0.4 ? 0.05 : 0.6 + Math.random() * 0.5;
     if (!flicker) this.flick = 1;
@@ -1062,17 +1068,26 @@ export class World3D {
       const grow = Math.min(1, je / 0.3);
       const fade = je < 0.9 ? 1 : Math.max(0, 1 - (je - 0.9) / 0.7);
       // each one's face height above the floor: its face ends up ~0.5 m in front of the lens
-      const faceY = kind === "bacteria" ? 2.15 : kind === "runner" ? 1.85 : kind === "crawler" ? 0.75 : kind === "headlights" ? 1.0 : 2.1;
-      const back = kind === "crawler" ? 1.2 : kind === "headlights" ? 1.3 : 0.95;
+      const faceY = faceHeight(kind);
+      const back = kind === "headlights" ? 1.3 : kind === "crawler" ? 1.05 : 0.95;
       const distM = back + 2.4 * Math.pow(1 - grow, 3);
       const shake = (1 - grow * 0.4) * 0.03;
-      this.jumpP.root.position.set((Math.random() - 0.5) * shake, -faceY + (Math.random() - 0.5) * shake, -distM);
       this.jumpP.root.rotation.set(0, 0, 0);
       this.jumpP.root.scale.setScalar(1);
-      this.jumpP.pose({ t, dt, moving: false, hunting: true, lit: 0, grab: 0.9, look: 0, notice: 1, noBlow: true, state: "hunt" });
+      // it lunges at you (the models run at you; the Crawler is scariest just as it is)
+      this.jumpP.pose({ t, dt, moving: kind !== "crawler", hunting: true, lit: 0, grab: 0.9, look: 0, notice: 1, noBlow: true, state: "hunt" });
+      // put its face right in front of the lens: where its head really is in this frame of its animation
+      // (the Bacteria's head juts a long way forward), or else its usual face height
+      const head = this.jumpP.headAt?.(this.jumpV);
+      const hx = head ? head.x : 0, hy = head ? head.y : faceY, hz = head ? head.z : 0;
+      const sx = (Math.random() - 0.5) * shake, sy = (Math.random() - 0.5) * shake;
+      this.jumpP.root.position.set(sx - hx, sy - hy, -(head ? distM - back + 0.55 : distM) - hz);
       this.jumpVeil.visible = fade > 0.02;
       this.jumpLight.intensity = (2.2 + Math.random() * 1.6) * fade;
-      (this.jumpVeil.material as THREE.MeshBasicMaterial).opacity = 0.85 * fade;
+      const veil = this.jumpVeil.material as THREE.MeshBasicMaterial;
+      veil.opacity = 0.85 * fade;
+      // a black thing needs a bright wash behind it: the Bacteria lunges out of a flash of sick yellow light
+      veil.color.set(kind === "bacteria" ? (je < 0.12 || Math.random() < 0.15 ? "#fff3b0" : "#c9b45a") : "#000");
       this.jumpP.root.visible = fade > 0.15;
       kit.mats.head.emissiveIntensity = Math.max(kit.mats.head.emissiveIntensity, 0.4);
     } else {

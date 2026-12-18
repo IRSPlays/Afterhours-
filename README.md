@@ -9,6 +9,22 @@ while the game places coins, batteries, hiding rooms and Party Guests around you
 
 _(Screenshots are from a test browser with a fake green camera. On a phone, the background is your real camera.)_
 
+## The five levels (played in your house)
+
+Map your house by walking it, then put **the Lift** on the start spot. Every level starts and ends in the Lift: get
+that level's golden ticket(s) and get everyone back in it to go down to the next one.
+
+| Level | Monster | How you get the ticket |
+| --- | --- | --- |
+| 0 · The Yellow Rooms | the **Bacteria**: tall, black, stick-thin. It only sees you when you move | find the ticket pieces by following the hum |
+| 1 · The Caves | **Crawlers**: pale clawed things that hang from the ceiling and hear you (microphone) | crystals that only glow with your flashlight OFF |
+| 2 · The Car Park | **Headlights**: lamps for eyes; your flashlight draws them in | feed coins into the pay machines |
+| 3 · Play Fun =) | the **party guests** (yellow, smiley mask, red balloon), clowns and ghosts | golden tickets in the blackouts |
+| 4 · Run For Your Life | the **Runner**: it weeps with its face in its hands until it sees you, then sprints | tickets one at a time, each on a timer |
+
+The monster models are from Sketchfab (CC BY), credited in [`public/models/CREDITS.md`](public/models/CREDITS.md).
+The plan behind all of this is [`docs/PLAN.md`](docs/PLAN.md).
+
 ## Play it
 
 The camera, GPS and compass only work over **HTTPS**, so deploy it before playing:

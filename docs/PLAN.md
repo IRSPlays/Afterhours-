@@ -51,10 +51,16 @@ Lift opens, PA lines, notes to find, and an outro card in the Lift.
 - The existing wall hiding (AR depth + camera depth) keeps hiding models behind real walls.
 
 ## Models
-- **Animated humanoid model** (glTF with idle/walk/run) for the Bacteria and the Runner, restyled
-  per monster (black and stretched / grey and gaunt) with custom materials.
-- **Built in code** for the rest: Crawler (on the ceiling), Headlights (hunched body, glowing lamps and
-  light cones), the Lift (doors, frame, floor counter), pay machines, ticket pieces, crystals.
+- **Real animated models** (Sketchfab, CC BY, credited in `public/models/CREDITS.md`), each with its own
+  idle / walk / run animations:
+  - Level 0 Bacteria: a tall, black, stick-thin creature (walks in fits, twitches, lunges out of a yellow flash)
+  - Level 1 Crawler: a pale clawed cave creature (hunches, hangs upside down from the ceiling, drops)
+  - Level 3 guests: yellow partygoers with a smiley mask and a red balloon (the clown is a red one)
+  - Level 4 Runner: pale and gaunt; weeps with its face in its hands, then sprints at you
+  - Jumpscares put each model's real head right at the lens.
+  - (The first try, a restyled mannequin, looked bad and was replaced.)
+- **Built in code**: Headlights (hunched body, glowing lamps and light cones; no good model found), the Lift
+  (doors, frame, floor counter), pay machines, ticket pieces, crystals.
 - Kept light enough for a Samsung A53: low triangle counts, shared materials, simpler versions far away,
   every shader built while loading (no mid-game freezes), the slowdown protection stays.
 
@@ -63,12 +69,12 @@ Host stays in charge. New synced state: level, ticket progress, Lift status ("2/
 mic loudness per player, transition countdown. A phone that drops out rejoins on the current level.
 
 ## Build order (each step is a playable commit)
-- [ ] 1. Level framework + Lift + HOUSE space setting + level select
-- [ ] 2. AI rewrite: wall grid, senses, memory/search, teamwork, director, microphone
-- [ ] 3. Level 0 (Bacteria, hum pieces)
-- [ ] 4. Level 1 (Crawlers, dark crystals, mic)
-- [ ] 5. Level 2 (Headlights, pay machines, car alarm)
-- [ ] 6. Level 3 (Play Fun moved into the framework)
-- [ ] 7. Level 4 (Runner, relay tickets)
-- [ ] 8. Immersion: grading, fog, 3D sound, haptics, Lift sequence, contact shadows
-- [ ] 9. Models pass + A53 performance check, README update
+- [x] 1. Level framework + Lift + HOUSE space setting + level select
+- [x] 2. AI rewrite: wall grid, senses, memory/search, teamwork, director, microphone
+- [x] 3. Level 0 (Bacteria, hum pieces)
+- [x] 4. Level 1 (Crawlers, dark crystals, mic)
+- [x] 5. Level 2 (Headlights, pay machines, car alarm)
+- [x] 6. Level 3 (Play Fun moved into the framework)
+- [x] 7. Level 4 (Runner, relay tickets)
+- [x] 8. Immersion: grading, fog, 3D sound, haptics, Lift sequence, contact shadows
+- [x] 9. Models pass (real models), README update. Still to do: a real A53 check (only tested headless)

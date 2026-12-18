@@ -1,13 +1,14 @@
-// The monsters of Levels 0, 1, 2 and 4 (Level 3's party guests are lib/pooper.ts).
+// The monsters of every level but the ghosts.
 //
-//  Bacteria  (Level 0)  an animated humanoid body, stretched tall and thin, wet black, twitching
-//  Runner    (Level 4)  the same body, grey and gaunt, a grin that's too wide, it sprints
-//  Crawler   (Level 1)  built here: a pale thing on all fours that waits on the ceiling and drops
-//  Headlights(Level 2)  built here: a hunched black body on stilt legs with two lamps for eyes
+//  Bacteria   (Level 0)  bacteria.glb: a tall, black, stick-thin thing that walks in fits and twitches
+//  Crawler    (Level 1)  crawler.glb: a pale clawed thing that hunches, hangs from the ceiling and drops
+//  Headlights (Level 2)  built here in code: a hunched black body on stilt legs with two lamps for eyes
+//  Guests     (Level 3)  partygoer.glb: yellow party guests with a red balloon (the clown is a red one)
+//  Runner     (Level 4)  runner.glb: pale and gaunt; it weeps with its face in its hands, then it sprints
 //
-// The humanoid body is a skinned glTF (public/models/stalker.glb, see public/models/CREDITS.md) with idle,
-// walk and run clips. It loads in the background; until it has, those monsters are drawn with a simple
-// stand-in, so the game never waits for it.
+// The four models are skinned glTFs with their own animations (see public/models/CREDITS.md). Each loads in
+// the background the first time it's needed; until then that monster is a dark stand-in shape, so the game
+// never waits for a download.
 import * as THREE from "three";
 import { GLTFLoader, type GLTF } from "three/addons/loaders/GLTFLoader.js";
 import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
@@ -23,186 +24,278 @@ export interface Creature {
   pose(o: CreaturePose): void;
   setShadows(on: boolean): void;
   dispose(): void;
+  /** Where its head is now, relative to its root (for putting its face at the lens). */
+  headAt?(out: THREE.Vector3): THREE.Vector3 | null;
 }
 
-// ------------------------------------------------------------------ the humanoid model
+// ------------------------------------------------------------------ the models
 
-let gltfP: Promise<GLTF | null> | null = null;
-let gltf: GLTF | null = null;
-let onLoaded: (() => void)[] = [];
+export type ModelKind = "bacteria" | "crawler" | "runner" | "guest" | "clown";
 
-/** Start loading the humanoid body (once). `cb` runs when it's ready (to build its shaders off-screen). */
-export function loadBody(cb?: () => void) {
-  if (gltf) {
+interface Spec {
+  file: string;
+  /** height in metres, measured in its idle pose */
+  height: number;
+  /** turn so it faces +z (its walking direction) */
+  yaw: number;
+  /** clip names: idle, walking, hunting */
+  idle: string;
+  walk: string;
+  run: string;
+  walkRate: number;
+  runRate: number;
+  /** bone-name patterns */
+  head: RegExp;
+  neck?: RegExp;
+  spine?: RegExp;
+  arms?: [RegExp, RegExp];
+  /** what to change in its materials */
+  mats?: (m: THREE.MeshStandardMaterial) => void;
+  /** face height above the floor, for the jumpscare */
+  face: number;
+}
+
+const SPECS: Record<ModelKind, Spec> = {
+  bacteria: {
+    file: "bacteria",
+    height: 2.3,
+    yaw: -Math.PI / 2,
+    idle: "idle",
+    walk: "walk",
+    run: "walk",
+    walkRate: 1,
+    runRate: 1.9,
+    head: /^head_014/,
+    neck: /^Spine\.008/,
+    spine: /^Spine\.004/,
+    arms: [/^UpperArmL/, /^UpperArmR/],
+    // wet tar: black, a dull oily sheen where the flashlight catches it
+    mats: (m) => {
+      m.color.set("#080807");
+      m.metalness = 0;
+      m.roughness = 0.3;
+    },
+    face: 2.15,
+  },
+  crawler: {
+    file: "crawler",
+    height: 1.75,
+    yaw: 0,
+    idle: "idle",
+    walk: "walk",
+    run: "run",
+    walkRate: 0.9,
+    runRate: 1.15,
+    head: /^Head_/,
+    neck: /^SpineSegNeck/,
+    spine: /^SpineSegMid/,
+    arms: [/^UpperArm\.L/, /^UpperArm\.R/],
+    mats: (m) => {
+      m.metalness = 0;
+      m.roughness = 0.7;
+    },
+    face: 1.45,
+  },
+  runner: {
+    file: "runner",
+    height: 2.05,
+    yaw: 0,
+    idle: "idle",
+    walk: "run",
+    run: "run",
+    walkRate: 0.7,
+    runRate: 1.25,
+    head: /^head_/,
+    neck: /^neck_/,
+    mats: (m) => {
+      m.roughness = 0.75;
+    },
+    face: 1.85,
+  },
+  guest: {
+    file: "partygoer",
+    height: 2.2, // the balloon included
+    yaw: -Math.PI / 2,
+    idle: "idle",
+    walk: "walk",
+    run: "run",
+    walkRate: 0.9,
+    runRate: 1,
+    head: /^Head_/,
+    neck: /^Neck_/,
+    spine: /^Spine_02/,
+    arms: [/^Upper_Arm_L/, /^Upper_Arm_R/],
+    face: 1.6,
+  },
+  clown: {
+    file: "partygoer",
+    height: 2.3,
+    yaw: -Math.PI / 2,
+    idle: "idle",
+    walk: "walk",
+    run: "run",
+    walkRate: 1.1,
+    runRate: 1.2,
+    head: /^Head_/,
+    neck: /^Neck_/,
+    spine: /^Spine_02/,
+    arms: [/^Upper_Arm_L/, /^Upper_Arm_R/],
+    // a red one, sickly
+    mats: (m) => {
+      if (!/baloon|balloon/i.test(m.name)) m.color.set("#ff6a5a");
+    },
+    face: 1.7,
+  },
+};
+
+const isModelKind = (k: string): k is ModelKind => k in SPECS;
+
+const loaded = new Map<string, GLTF>();
+const loading = new Map<string, Promise<GLTF | null>>();
+const waiting = new Map<string, (() => void)[]>();
+
+/** Start loading a model file (once). `cb` runs when it's ready. */
+export function loadModel(file: string, cb?: () => void) {
+  if (loaded.has(file)) {
     cb?.();
     return;
   }
-  if (cb) onLoaded.push(cb);
-  gltfP ??= new GLTFLoader()
-    .loadAsync("/models/stalker.glb")
-    .then((g) => {
-      gltf = g;
-      const fns = onLoaded;
-      onLoaded = [];
-      fns.forEach((f) => f());
-      return g;
-    })
-    .catch(() => null);
+  if (cb) waiting.set(file, [...(waiting.get(file) ?? []), cb]);
+  if (loading.has(file)) return;
+  loading.set(
+    file,
+    new GLTFLoader()
+      .loadAsync(`/models/${file}.glb`)
+      .then((g) => {
+        loaded.set(file, g);
+        const fns = waiting.get(file) ?? [];
+        waiting.delete(file);
+        fns.forEach((f) => f());
+        return g;
+      })
+      .catch(() => null),
+  );
 }
 
-export const bodyReady = () => !!gltf;
-
-interface Look {
-  body: THREE.Material;
-  joints: THREE.Material;
-  height: number;
-  /** extra width (thin < 1) */
-  thin: number;
+/** The model files the monsters of a level need. */
+export function modelFiles(kinds: string[]) {
+  return [...new Set(kinds.filter(isModelKind).map((k) => SPECS[k].file))];
 }
 
-const looks = new Map<string, Look>();
+/** Every model file there is. */
+export const ALL_MODEL_FILES = [...new Set(Object.values(SPECS).map((s) => s.file))];
 
-function lookOf(kind: "bacteria" | "runner"): Look {
-  let L = looks.get(kind);
-  if (L) return L;
-  L =
-    kind === "bacteria"
-      ? {
-          // wet black, a faint oily sheen in the flashlight
-          // wet tar: almost no colour, a dull sheen where the flashlight catches it
-          body: new THREE.MeshStandardMaterial({ color: "#030303", roughness: 0.48, metalness: 0, envMapIntensity: 0.25 }),
-          joints: new THREE.MeshStandardMaterial({ color: "#000000", roughness: 0.7, metalness: 0, envMapIntensity: 0.1 }),
-          height: 2.45,
-          thin: 0.6,
-        }
-      : {
-          // grey, dry, dead skin
-          body: new THREE.MeshStandardMaterial({ color: "#8e8a80", roughness: 0.9, envMapIntensity: 0.3 }),
-          joints: new THREE.MeshStandardMaterial({ color: "#2a2622", roughness: 0.95, envMapIntensity: 0.2 }),
-          height: 2.0,
-          thin: 0.8,
-        };
-  looks.set(kind, L);
-  return L;
-}
-
-let grinTex: THREE.CanvasTexture | null = null;
-function grin() {
-  if (grinTex) return grinTex;
-  const c = document.createElement("canvas");
-  c.width = 256;
-  c.height = 128;
-  const x = c.getContext("2d")!;
-  x.fillStyle = "#000";
-  // two black eyes
-  for (const ex of [80, 176]) {
-    x.beginPath();
-    x.ellipse(ex, 34, 22, 15, 0, 0, Math.PI * 2);
-    x.fill();
+// each kind's materials: cloned once from the model's, then changed
+const kindMats = new Map<string, Map<THREE.Material, THREE.Material>>();
+function matFor(kind: ModelKind, m: THREE.Material) {
+  let map = kindMats.get(kind);
+  if (!map) kindMats.set(kind, (map = new Map()));
+  let out = map.get(m);
+  if (!out) {
+    out = m.clone();
+    const sm = out as THREE.MeshStandardMaterial;
+    if (sm.isMeshStandardMaterial) {
+      sm.envMapIntensity = 0.3;
+      SPECS[kind].mats?.(sm);
+    }
+    map.set(m, out);
   }
-  // the grin: ear to ear, teeth
-  x.beginPath();
-  x.moveTo(14, 70);
-  x.quadraticCurveTo(128, 140, 242, 70);
-  x.quadraticCurveTo(128, 104, 14, 70);
-  x.fill();
-  x.fillStyle = "#e8e2cc";
-  for (let i = 0; i < 18; i++) {
-    const t = (i + 0.5) / 18;
-    const px = 14 + t * 228;
-    const py = 70 + Math.sin(t * Math.PI) * 20;
-    x.fillRect(px - 4, py - 2, 8, 9);
-  }
-  grinTex = new THREE.CanvasTexture(c);
-  grinTex.colorSpace = THREE.SRGBColorSpace;
-  return grinTex;
+  return out;
 }
 
-/** The Bacteria and the Runner: one skinned body, two very different looks and gaits. */
-export class Stalker implements Creature {
+const standMat = new Map<string, THREE.Material>();
+
+const CEIL = 2.4;
+
+/** A monster made from one of the models. */
+export class ModelCreature implements Creature {
   root = new THREE.Group();
+  /** turned upside down for the ceiling (the Crawler) */
+  private flip = new THREE.Group();
   private mixer: THREE.AnimationMixer | null = null;
   private acts: Record<string, THREE.AnimationAction> = {};
   private cur = "";
-  private bones: Record<string, THREE.Bone> = {};
   private meshes: THREE.Mesh[] = [];
   private stand: THREE.Mesh | null = null;
+  private bone: { head?: THREE.Bone; neck?: THREE.Bone; spine?: THREE.Bone; armL?: THREE.Bone; armR?: THREE.Bone } = {};
   private twitchAt = 0;
   private twitch = new THREE.Euler();
-  private seed: number;
-  private extra: THREE.Material[] = [];
+  private up = 0;
+  private spec: Spec;
 
-  constructor(private kind: "bacteria" | "runner", seed: number) {
-    this.seed = seed;
-    const L = lookOf(kind);
-    if (!gltf) {
-      // stand-in until the body has loaded: a tall dark shape
-      this.stand = new THREE.Mesh(new THREE.CapsuleGeometry(0.18 * L.thin, L.height - 0.4, 4, 10), L.body);
-      this.stand.position.y = L.height / 2;
-      this.root.add(this.stand);
-      loadBody(() => this.build());
+  constructor(private kind: ModelKind, private seed: number) {
+    this.spec = SPECS[kind];
+    this.root.add(this.flip);
+    if (!loaded.has(this.spec.file)) {
+      // stand-in until the model has loaded: a dark shape its size
+      const S = this.spec;
+      const mat = standMat.get(kind) ?? new THREE.MeshStandardMaterial({ color: kind === "runner" || kind === "crawler" ? "#9a958c" : kind === "bacteria" ? "#050505" : "#8a7420", roughness: 0.8 });
+      standMat.set(kind, mat);
+      this.stand = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, S.height - 0.34, 4, 10), mat);
+      this.stand.position.y = S.height / 2;
+      this.flip.add(this.stand);
+      loadModel(this.spec.file, () => this.build());
       return;
     }
     this.build();
   }
 
   private build() {
-    if (!gltf || this.mixer) return;
-    const L = lookOf(this.kind);
+    const g = loaded.get(this.spec.file);
+    if (!g || this.mixer) return;
+    const S = this.spec;
     if (this.stand) {
       this.stand.removeFromParent();
       this.stand.geometry.dispose();
       this.stand = null;
     }
-    const model = SkeletonUtils.clone(gltf.scene) as THREE.Object3D;
+    const model = SkeletonUtils.clone(g.scene) as THREE.Object3D;
+    const holder = new THREE.Group();
+    holder.add(model);
+    holder.rotation.y = S.yaw;
     model.traverse((o) => {
       const m = o as THREE.SkinnedMesh;
       if (m.isMesh) {
-        m.material = /joint/i.test(m.name) ? L.joints : L.body;
+        m.material = Array.isArray(m.material) ? m.material.map((x) => matFor(this.kind, x)) : matFor(this.kind, m.material);
         m.castShadow = false;
         m.frustumCulled = false; // a skinned mesh's bounds don't follow its animation
         this.meshes.push(m);
       }
       const b = o as THREE.Bone;
-      if (b.isBone) this.bones[b.name.replace(/^mixamorig:?/, "")] = b;
+      if (b.isBone) {
+        if (S.head.test(b.name) && !this.bone.head) this.bone.head = b;
+        if (S.neck?.test(b.name) && !this.bone.neck) this.bone.neck = b;
+        if (S.spine?.test(b.name) && !this.bone.spine) this.bone.spine = b;
+        if (S.arms?.[0].test(b.name) && !this.bone.armL) this.bone.armL = b;
+        if (S.arms?.[1].test(b.name) && !this.bone.armR) this.bone.armR = b;
+      }
     });
-    // fit to the wanted height, and make it thin. (The plain bounding box of a skinned model ignores its
-    // skeleton's scale, so measure the posed, skinned shape in world space.)
-    model.updateMatrixWorld(true);
-    const box = new THREE.Box3();
-    for (const m of this.meshes) {
-      const sm = m as THREE.SkinnedMesh;
-      if (sm.isSkinnedMesh) sm.computeBoundingBox();
-      else m.geometry.computeBoundingBox();
-      const bb = (sm.isSkinnedMesh ? sm.boundingBox : m.geometry.boundingBox)!.clone().applyMatrix4(m.matrixWorld);
-      box.union(bb);
-    }
-    const h = Math.max(0.01, box.max.y - box.min.y);
-    const k = L.height / h;
-    model.scale.multiplyScalar(k);
-    model.scale.x *= L.thin;
-    model.scale.z *= L.thin;
-    this.root.add(model);
     this.mixer = new THREE.AnimationMixer(model);
-    for (const clip of gltf.animations) {
-      const a = this.mixer.clipAction(clip);
-      a.enabled = true;
-      this.acts[clip.name] = a;
-    }
-    this.play("idle", 0);
-    // the Runner's face: a grin far too wide
-    const head = this.bones.Head;
-    if (this.kind === "runner" && head) {
-      const mat = new THREE.MeshBasicMaterial({ map: grin(), transparent: true, depthWrite: false });
-      this.extra.push(mat);
-      const face = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
-      // the head bone is in the model's own units: size the face in metres from its world scale
-      this.root.updateMatrixWorld(true);
-      const ws = head.getWorldScale(new THREE.Vector3());
-      face.scale.set(0.2 / ws.x, 0.1 / ws.y, 1);
-      face.position.set(0, 0.07 / ws.y, 0.1 / ws.z);
-      head.add(face);
-    }
+    for (const clip of g.animations) this.acts[clip.name] = this.mixer.clipAction(clip);
+    this.play(S.idle, 0);
+    this.mixer.update(0.05 + (this.seed % 7) * 0.1);
+    // stand it on the floor at the wanted height. (The plain bounding box of a skinned model ignores its
+    // skeleton, so measure the posed, skinned shape in world space.)
+    const fit = () => {
+      holder.updateMatrixWorld(true);
+      const box = new THREE.Box3();
+      for (const m of this.meshes) {
+        const sm = m as THREE.SkinnedMesh;
+        if (sm.isSkinnedMesh) sm.computeBoundingBox();
+        else m.geometry.computeBoundingBox();
+        box.union((sm.isSkinnedMesh ? sm.boundingBox : m.geometry.boundingBox)!.clone().applyMatrix4(m.matrixWorld));
+      }
+      return box;
+    };
+    const b0 = fit();
+    model.scale.multiplyScalar(S.height / Math.max(0.01, b0.max.y - b0.min.y));
+    const b1 = fit();
+    model.position.y -= b1.min.y;
+    // centre it over its feet
+    const c = b1.getCenter(new THREE.Vector3());
+    holder.position.x -= c.x;
+    holder.position.z -= c.z;
+    this.flip.add(holder);
   }
 
   private play(name: string, fade = 0.3) {
@@ -214,63 +307,78 @@ export class Stalker implements Creature {
   }
 
   pose(o: CreaturePose) {
+    // the Crawler hangs from the ceiling: drops fast, climbs slow
+    if (this.kind === "crawler") {
+      const want = o.state === "ceiling" ? 1 : 0;
+      this.up += (want - this.up) * Math.min(1, o.dt * (want ? 0.8 : 4));
+      this.flip.position.y = this.up * CEIL;
+      this.flip.rotation.z = this.up * Math.PI;
+    }
     if (!this.mixer) {
       if (this.stand) this.stand.rotation.z = Math.sin(o.t * 13 + this.seed) * (o.lit > 0 ? 0.08 : 0.02);
       return;
     }
-    const runner = this.kind === "runner";
-    const name = o.moving ? (o.hunting || runner ? "run" : "walk") : "idle";
-    this.play(name);
-    // the Bacteria moves in fits: fast, stop, fast; the Runner never slows
-    const rate = runner ? (o.moving ? 1.35 : 1) : o.moving ? 0.8 + 0.6 * Math.abs(Math.sin(o.t * 1.7 + this.seed)) : 0.6;
+    const S = this.spec;
+    const run = o.moving && o.hunting;
+    this.play(o.moving ? (run ? S.run : S.walk) : S.idle);
+    let rate = o.moving ? (run ? S.runRate : S.walkRate) : 1;
+    // the Bacteria moves in fits: fast, stop, fast
+    if (this.kind === "bacteria" && o.moving) rate *= 0.55 + 0.9 * Math.abs(Math.sin(o.t * 1.7 + this.seed));
+    // in the flashlight, the Crawler and the Bacteria freeze up and shudder
+    if (o.lit > 0 && (this.kind === "crawler" || this.kind === "bacteria")) rate *= 0.4;
     this.mixer.update(o.dt * rate);
-    const B = this.bones;
+
+    const B = this.bone;
     // ---- on top of the animation
-    // twitching (the Bacteria): every so often the head and an arm snap to a new wrong angle
-    if (!runner) {
+    // twitching: every so often the head snaps to a new wrong angle (faster in the light)
+    if (this.kind === "bacteria" || this.kind === "crawler" || (this.kind === "runner" && !o.moving)) {
       if (o.t > this.twitchAt) {
-        this.twitchAt = o.t + 0.08 + Math.random() * (o.lit > 0 ? 0.15 : 0.9);
-        this.twitch.set((Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 1.2, (Math.random() - 0.5) * 1.1);
+        const calm = this.kind === "bacteria" ? 0.9 : 2.2;
+        this.twitchAt = o.t + 0.08 + Math.random() * (o.lit > 0 ? 0.15 : calm);
+        const k = this.kind === "bacteria" ? 1 : 0.45;
+        this.twitch.set((Math.random() - 0.5) * 0.9 * k, (Math.random() - 0.5) * 1.2 * k, (Math.random() - 0.5) * 1.1 * k);
       }
-      if (B.Head) {
-        B.Head.rotation.x += this.twitch.x;
-        B.Head.rotation.z += this.twitch.z;
+      if (B.head) {
+        B.head.rotation.x += this.twitch.x;
+        B.head.rotation.z += this.twitch.z;
       }
-      if (B.Neck) B.Neck.rotation.y += this.twitch.y * 0.5;
-      if (B.LeftForeArm) B.LeftForeArm.rotation.z += this.twitch.z * 0.6;
-      // the flashlight makes it shudder all over
-      if (o.lit > 0 && B.Spine) B.Spine.rotation.z += (Math.random() - 0.5) * 0.25 * o.lit;
+      if (B.neck) B.neck.rotation.y += this.twitch.y * 0.4;
     }
-    // it turns its head to look at you
-    if (B.Head) B.Head.rotation.y += Math.max(-1.1, Math.min(1.1, o.look)) * o.notice * 0.8;
+    // the flashlight makes it shudder all over
+    if (o.lit > 0 && B.spine) B.spine.rotation.z += (Math.random() - 0.5) * 0.22 * o.lit;
+    // it turns its head to look at you (the Runner's face stays in its hands until it runs)
+    const lookAmt = this.kind === "runner" && !o.moving ? 0.15 : 0.8;
+    if (B.head) B.head.rotation.y += Math.max(-1.1, Math.min(1.1, o.look)) * o.notice * lookAmt;
     // reaching for you
     if (o.grab > 0) {
-      for (const [side, sign] of [["Left", 1], ["Right", -1]] as const) {
-        const arm = B[`${side}Arm`];
-        if (arm) {
-          arm.rotation.x -= 1.2 * o.grab;
-          arm.rotation.z += sign * 0.4 * o.grab;
-        }
-      }
+      if (B.armL) B.armL.rotation.x -= 1.1 * o.grab;
+      if (B.armR) B.armR.rotation.x -= 1.1 * o.grab;
+      if (B.spine) B.spine.rotation.x += 0.3 * o.grab;
     }
-    // the Runner leans into the run
-    if (runner && o.moving && B.Spine) B.Spine.rotation.x += 0.25;
   }
 
   setShadows(on: boolean) {
     for (const m of this.meshes) m.castShadow = on;
   }
 
+  headAt(out: THREE.Vector3) {
+    const h = this.bone.head;
+    if (!h || !this.mixer) return null;
+    this.root.updateMatrixWorld(true);
+    return this.root.worldToLocal(h.getWorldPosition(out));
+  }
+
   dispose() {
     this.root.removeFromParent();
     this.mixer?.stopAllAction();
-    this.root.traverse((o) => {
-      const m = o as THREE.Mesh;
-      // the cloned body shares the loaded model's geometry: only free what this one made
-      if (m.isMesh && (m.geometry.type === "PlaneGeometry" || m.geometry.type === "CapsuleGeometry")) m.geometry.dispose();
-    });
-    this.extra.forEach((m) => m.dispose());
+    // the clone shares the loaded model's geometry and the kind's materials: only free the stand-in
+    this.stand?.geometry.dispose();
   }
+}
+
+/** The face height above the floor of a monster kind (to put its face right at the lens in a jumpscare). */
+export function faceHeight(kind: string) {
+  return isModelKind(kind) ? SPECS[kind].face : kind === "headlights" ? 1.0 : 2.1;
 }
 
 // ------------------------------------------------------------------ built-in-code creatures: shared kit
@@ -286,6 +394,10 @@ export function resetCreatureKit() {
   for (const m of kitMat.values()) m.dispose();
   kitGeo.clear();
   kitMat.clear();
+  for (const m of kindMats.values()) for (const x of m.values()) x.dispose();
+  kindMats.clear();
+  for (const m of standMat.values()) m.dispose();
+  standMat.clear();
 }
 
 /** A limb segment that hangs down (−y) from its joint. */
@@ -301,109 +413,6 @@ function joint(parent: THREE.Object3D, x: number, y: number, z: number) {
   return j;
 }
 
-// ------------------------------------------------------------------ the Crawler (Level 1)
-
-const CEIL = 2.35;
-
-export class Crawler implements Creature {
-  root = new THREE.Group();
-  private body = new THREE.Group();
-  private head = new THREE.Group();
-  private jaw: THREE.Mesh;
-  private limbs: { hip: THREE.Group; knee: THREE.Group; ph: number; front: boolean }[] = [];
-  private meshes: THREE.Mesh[] = [];
-  private up = 0; // 0 floor … 1 ceiling
-  private walk = 0;
-  private seed: number;
-
-  constructor(seed: number) {
-    this.seed = seed;
-    const skin = M("crawlSkin", () => new THREE.MeshStandardMaterial({ color: "#d2cbbd", roughness: 0.62 }));
-    const dark = M("crawlDark", () => new THREE.MeshStandardMaterial({ color: "#3b302c", roughness: 0.8 }));
-    const glow = M("crawlGlow", () => new THREE.MeshBasicMaterial({ color: "#ff4030" }));
-    this.root.add(this.body);
-    this.body.position.y = 0.62;
-    // a long, low, bony back
-    const torso = new THREE.Mesh(G("crawlTorso", () => new THREE.CapsuleGeometry(0.15, 0.7, 4, 10).rotateX(Math.PI / 2)), skin);
-    torso.scale.set(1, 0.8, 1);
-    this.body.add(torso);
-    // spine ridges
-    for (let i = 0; i < 6; i++) {
-      const r = new THREE.Mesh(G("ridge", () => new THREE.SphereGeometry(0.035, 6, 4)), skin);
-      r.position.set(0, 0.12, -0.35 + i * 0.13);
-      this.body.add(r);
-    }
-    // the head hangs low in front, too far forward
-    this.head.position.set(0, -0.12, 0.62);
-    this.body.add(this.head);
-    const skull = new THREE.Mesh(G("crawlSkull", () => new THREE.SphereGeometry(0.14, 12, 10)), skin);
-    skull.scale.set(0.9, 1.05, 1.15);
-    this.head.add(skull);
-    for (const x of [-0.05, 0.05]) {
-      const eye = new THREE.Mesh(G("crawlEye", () => new THREE.SphereGeometry(0.03, 8, 6)), dark);
-      eye.position.set(x, 0.03, 0.13);
-      this.head.add(eye);
-    }
-    // the mouth: open, glowing inside
-    this.jaw = new THREE.Mesh(G("crawlJaw", () => new THREE.SphereGeometry(0.06, 10, 8)), glow);
-    this.jaw.scale.set(1, 1.4, 0.5);
-    this.jaw.position.set(0, -0.07, 0.12);
-    this.head.add(this.jaw);
-    // four long limbs: arms longer than legs
-    const L: [number, number, number, boolean][] = [[-0.16, 0.42, 0, true], [0.16, 0.42, Math.PI, true], [-0.14, -0.38, Math.PI, false], [0.14, -0.38, 0, false]];
-    for (const [x, z, ph, front] of L) {
-      const hip = joint(this.body, x, 0, z);
-      const upper = seg(0.045, front ? 0.42 : 0.36, skin);
-      hip.add(upper);
-      const knee = joint(hip, 0, -(front ? 0.42 : 0.36), 0);
-      const lower = seg(0.035, front ? 0.48 : 0.4, skin);
-      knee.add(lower);
-      const hand = new THREE.Mesh(G("crawlHand", () => new THREE.BoxGeometry(0.1, 0.02, 0.16)), skin);
-      hand.position.set(0, -(front ? 0.48 : 0.4), 0.04);
-      knee.add(hand);
-      // splay the limbs out to the sides like an insect
-      hip.rotation.z = x < 0 ? -0.75 : 0.75;
-      this.limbs.push({ hip, knee, ph, front });
-    }
-    this.root.traverse((o) => {
-      if ((o as THREE.Mesh).isMesh) this.meshes.push(o as THREE.Mesh);
-    });
-  }
-
-  pose(o: CreaturePose) {
-    const want = o.state === "ceiling" ? 1 : 0;
-    // drops fast, climbs slow
-    this.up += (want - this.up) * Math.min(1, o.dt * (want ? 0.8 : 4));
-    // upside down on the ceiling: flip about the body and lift to the ceiling
-    this.root.position.y = this.up * CEIL;
-    this.root.rotation.z = this.up * Math.PI;
-    const speed = o.moving ? (o.hunting ? 11 : 6) : 0;
-    this.walk += o.dt * speed;
-    for (const l of this.limbs) {
-      const s = Math.sin(this.walk + l.ph);
-      l.hip.rotation.x = s * 0.55 + (l.front ? -0.2 : 0.3);
-      l.knee.rotation.x = (l.front ? 0.9 : -0.9) + Math.max(0, -s) * 0.6 * (l.front ? 1 : -1);
-    }
-    this.body.position.y = 0.55 + Math.abs(Math.sin(this.walk)) * 0.04;
-    // the head tilts sideways, rolls, and turns to you
-    this.head.rotation.z = Math.sin(o.t * 0.7 + this.seed) * 0.5 + (o.notice > 0 ? 0.6 : 0);
-    this.head.rotation.y = Math.max(-1, Math.min(1, o.look)) * o.notice;
-    // the jaw opens as it closes in; shudders in the light
-    const open = 0.9 + o.notice * 0.8 + o.grab * 1.2 + (o.lit > 0 ? Math.random() * 0.6 : 0);
-    this.jaw.scale.set(1, open, 0.5);
-    this.body.rotation.z = o.lit > 0 ? (Math.random() - 0.5) * 0.2 * o.lit : 0;
-    // rising up to grab
-    this.body.rotation.x = -o.grab * 0.6;
-  }
-
-  setShadows(on: boolean) {
-    for (const m of this.meshes) m.castShadow = on;
-  }
-
-  dispose() {
-    this.root.removeFromParent();
-  }
-}
 
 // ------------------------------------------------------------------ the Headlights (Level 2)
 
@@ -526,10 +535,9 @@ function glareTex() {
   return glare;
 }
 
-/** Make the right creature for a monster kind (Level 3's guests are Poopers / ghosts, made elsewhere). */
+/** Make the right creature for a monster kind (ghosts are made elsewhere). */
 export function makeCreature(kind: MonsterKind, seed: number): Creature | null {
-  if (kind === "bacteria" || kind === "runner") return new Stalker(kind, seed);
-  if (kind === "crawler") return new Crawler(seed);
+  if (isModelKind(kind)) return new ModelCreature(kind, seed);
   if (kind === "headlights") return new Headlights(seed);
   return null;
 }
