@@ -1,0 +1,74 @@
+# AFTERHOURS: The Lift (makeover plan)
+
+Status: **in progress**. This file is updated as the work goes. Ticks show what's done.
+
+## Where we play now: a house
+- Step tracking (PDR) stays the main way to move. AR tracking and the joystick stay as options.
+- Map the house once by walking every room and hallway. The map is saved, so later games skip this.
+- **The Lift is the calibration spot** (where everyone stands and aims at the landmark at the start).
+  Every level starts with the Lift doors opening there, and ends with everyone walking back into it.
+  A "SET LIFT HERE" button while mapping can move it somewhere else (a hallway is good).
+- A new **HOUSE** play space setting makes distances fit indoors: pickups within ~1.3 m (not
+  through a wall into the next room), catches at ~1.6 m, flashlight reach ~8 m, monsters move at a slow walk.
+- Monsters walk the hallways you walked. The map also works out where the walls are (anywhere you
+  never walked), so a monster can't see you through a wall, but it can hear you.
+- Safety: no running indoors. If the phone senses running it shows **SLOW DOWN**. Items never spawn on
+  stairs. Every level start shows a short "watch where you're going" reminder.
+
+## The levels (in order, one long run; the host can also start at any level)
+Each level re-skins the same house: new colour grading, fog, ambient sound, monster, story and ticket rule.
+Lives and score carry between levels. Downed players come back with 1 life when the team takes the Lift.
+
+| # | Level | Look and sound | Monster | Golden tickets |
+|---|---|---|---|---|
+| 0 | **The Yellow Rooms** | Sick yellow tint, buzzing fluorescent hum, damp carpet sound | **The Bacteria**: tall, black, thin, twitching. Senses **movement**: walk slowly and it can barely find you. | Ticket **pieces** are hidden around the house. You find them by the **hum**: the buzz and the light flicker get stronger near one. |
+| 1 | **The Caves** | Near black, blue-green, dripping water, wind | **Crawlers**: pale, on the ceiling. They drop when you stand still too long nearby, and they **hear your real voice** (microphone). | Ticket **crystals glow only when your flashlight is off**. Go dark to find them. |
+| 2 | **The Car Park** | Orange sodium light, concrete echo, distant engines | **The Headlights**: it hunts **toward light**. Your flashlight doesn't hurt it, it calls it. | **Pay machines**: collect coins, feed a machine, get a ticket. The popper becomes a **car alarm** lure. |
+| 3 | **Play Fun** | The party (today's game, upgraded) | The Host, Clowns and White Sheets | Prize booths and blackout tickets (today's rules). |
+| 4 | **Run For Your Life** | Red emergency light, alarms, heartbeat | **The Runner**: always hunting, never stops. The flashlight only slows it. Tuned to a fast walk. | Tickets appear **one at a time** ahead of you, with a timer. The Lift is the escape. |
+
+Story: you no-clipped out of the real house into "the levels". Each level has an intro card when the
+Lift opens, PA lines, notes to find, and an outro card in the Lift.
+
+## Monster AI (shared by every level)
+- **Wall map from the walked paths**: a grid of walkable cells. Sight lines are blocked by anything
+  unwalked (walls, furniture).
+- **Senses**: sight (cone + wall check), hearing (footsteps from walking speed, real voice from the mic,
+  lures), and per-monster rules (Bacteria: movement; Headlights: light; Crawler: stillness + voice).
+- **Memory and states**: roam → investigate (goes to what it heard) → hunt (sees you) → search (looks
+  around where it lost you) → roam.
+- **Teamwork**: when two hunt the same player, the second cuts off the predicted route.
+- **Director**: paces each level (build-up, scare, breather). Backs off after a long chase, nudges a
+  monster closer after a long quiet. Never spawns a monster where anyone can see it.
+- Moves along the walked routes (A*), smoothly around corners. Ghosts still drift through walls.
+
+## Immersion and depth
+- Per-level colour grading, fog and lights (3D and the camera picture).
+- Contact shadows under every model; models stand on the mapped floor height.
+- Light matching: 3D brightness follows the real room's brightness.
+- 3D positional sound for footsteps/breathing (earphones recommended), per-level ambience.
+- Heartbeat vibration when something is close. Lift sequence: doors, ding, floor counter, rumble, shake.
+- The existing wall hiding (AR depth + camera depth) keeps hiding models behind real walls.
+
+## Models
+- **Animated humanoid model** (glTF with idle/walk/run) for the Bacteria and the Runner, restyled
+  per monster (black and stretched / grey and gaunt) with custom materials.
+- **Built in code** for the rest: Crawler (on the ceiling), Headlights (hunched body, glowing lamps and
+  light cones), the Lift (doors, frame, floor counter), pay machines, ticket pieces, crystals.
+- Kept light enough for a Samsung A53: low triangle counts, shared materials, simpler versions far away,
+  every shader built while loading (no mid-game freezes), the slowdown protection stays.
+
+## Multiplayer
+Host stays in charge. New synced state: level, ticket progress, Lift status ("2/3 IN THE LIFT"),
+mic loudness per player, transition countdown. A phone that drops out rejoins on the current level.
+
+## Build order (each step is a playable commit)
+- [ ] 1. Level framework + Lift + HOUSE space setting + level select
+- [ ] 2. AI rewrite: wall grid, senses, memory/search, teamwork, director, microphone
+- [ ] 3. Level 0 (Bacteria, hum pieces)
+- [ ] 4. Level 1 (Crawlers, dark crystals, mic)
+- [ ] 5. Level 2 (Headlights, pay machines, car alarm)
+- [ ] 6. Level 3 (Play Fun moved into the framework)
+- [ ] 7. Level 4 (Runner, relay tickets)
+- [ ] 8. Immersion: grading, fog, 3D sound, haptics, Lift sequence, contact shadows
+- [ ] 9. Models pass + A53 performance check, README update
