@@ -287,6 +287,14 @@ export class Sound {
     this.tone(1046, 1.8, { type: "sine", vol: 0.1, delay: 0.35 });
   }
 
+  /** The Lift's doors sliding (a rolling hiss and a motor whine), then the clunk as they meet or stop. */
+  liftDoors(dur = 1.4, delay = 0) {
+    this.burst(dur, { vol: 0.12, freq: 600, type: "bandpass", delay });
+    this.tone(180, dur, { type: "triangle", vol: 0.025, to: 140, delay });
+    this.burst(0.25, { vol: 0.5, freq: 220, delay: delay + dur });
+    this.tone(90, 0.3, { vol: 0.25, to: 45, delay: delay + dur });
+  }
+
   /** The lift car straining upward: a low rising groan. */
   liftRumble() {
     this.tone(40, 9, { type: "sawtooth", vol: 0.04, to: 70, attack: 1.2 });

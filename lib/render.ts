@@ -983,7 +983,7 @@ export function floatText(particles: Particle[], x: number, y: number, text: str
 // ---------------------------------------------------------------- radar
 
 /** Motion tracker. With `o`, it draws into the staff pager's amber screen instead of the camera view. */
-export function drawRadar(v: View, o?: { ctx: CanvasRenderingContext2D; cx: number; cy: number; R: number; alarm: boolean }) {
+export function drawRadar(v: View, o?: { ctx: CanvasRenderingContext2D; cx: number; cy: number; R: number; alarm: boolean; scr?: string }) {
   const { s, t } = v;
   const ctx = o?.ctx ?? v.ctx;
   const R = o?.R ?? 64;
@@ -991,9 +991,10 @@ export function drawRadar(v: View, o?: { ctx: CanvasRenderingContext2D; cx: numb
   const cy = o ? o.cy : v.h - v.bottomInset - 20 - R;
   const P = o
     ? {
-        bg: o.alarm ? "rgba(90,14,4,0.35)" : "rgba(40,20,4,0.25)", ring: o.alarm ? "rgba(255,90,42,0.6)" : "rgba(255,181,71,0.55)",
-        grid: o.alarm ? "rgba(255,90,42,0.22)" : "rgba(255,181,71,0.2)", sweep: o.alarm ? "255,90,42" : "255,181,71",
-        crumb: s.phase === "mapping" ? "rgba(255,220,140,0.6)" : "rgba(255,181,71,0.18)", me: "#ffd9a0", guest: "#ff3a1a",
+        // in the screen colour of this level's device; red when something is close
+        bg: o.alarm ? "rgba(90,14,4,0.35)" : `rgba(${o.scr ?? "255,181,71"},0.07)`, ring: o.alarm ? "rgba(255,90,42,0.6)" : `rgba(${o.scr ?? "255,181,71"},0.55)`,
+        grid: o.alarm ? "rgba(255,90,42,0.22)" : `rgba(${o.scr ?? "255,181,71"},0.2)`, sweep: o.alarm ? "255,90,42" : o.scr ?? "255,181,71",
+        crumb: s.phase === "mapping" ? "rgba(255,236,190,0.6)" : `rgba(${o.scr ?? "255,181,71"},0.18)`, me: "#fff0d0", guest: "#ff3a1a",
       }
     : {
         bg: "rgba(10,14,8,0.72)", ring: "rgba(190,220,150,0.5)", grid: "rgba(190,220,150,0.18)", sweep: "160,255,120",

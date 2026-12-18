@@ -35,6 +35,27 @@ export interface LevelDef {
   scrawl: string;
   /** the look: a tint over the camera picture, the 3D sky light in the dark, fog */
   theme: { tint: string; tintA: number; sky: string; ground: string; fog: string; glow: string; css: string };
+  /** the device in your hands on this level (the HUD): its name, its labels, its screen colour, its notes */
+  gui: LevelGui;
+}
+
+export interface LevelGui {
+  /** printed on the case */
+  device: string;
+  /** what the owner wrote on it */
+  owner: string;
+  /** the four counters: coins, tickets, lives, light */
+  rows: [string, string, string, string];
+  /** the big button */
+  light: string;
+  lightOn: string;
+  /** the screen's colour, "r,g,b" */
+  screen: string;
+  /** the screen's burnt-in text */
+  burn: string;
+  /** the sticky note, before and after it goes dark */
+  note: string;
+  noteDark: string;
 }
 
 export const LEVELS: LevelDef[] = [
@@ -55,6 +76,7 @@ export const LEVELS: LevelDef[] = [
     pa: "…bzzzzzzzzzzzzzzzzzz…",
     scrawl: "dont run",
     theme: { tint: "#c9b14a", tintA: 0.32, sky: "#b8a24a", ground: "#5b4b1c", fog: "#8a7a30", glow: "#ffe27a", css: "lvl0" },
+    gui: { device: "M.E.G. FIELD UNIT", owner: "AGENT", rows: ["CASH", "PIECES", "HEALTH", "TORCH"], light: "TORCH", lightOn: "TORCH ON", screen: "214,232,92", burn: "LVL 0", note: "walk SLOW.\nfollow the hum", noteDark: "DON'T MOVE\nif it's close" },
   },
   {
     n: 1,
@@ -73,6 +95,7 @@ export const LEVELS: LevelDef[] = [
     pa: "…drip… …drip…",
     scrawl: "they hear you",
     theme: { tint: "#1b4a52", tintA: 0.45, sky: "#2a5560", ground: "#0b1a1c", fog: "#0c2226", glow: "#6affe0", css: "lvl1" },
+    gui: { device: "DEEPCAVE SONAR", owner: "DIVER", rows: ["COINS", "CRYSTAL", "AIR", "LAMP"], light: "LAMP", lightOn: "LAMP ON", screen: "80,255,220", burn: "SONAR", note: "lamp OFF\n= crystals", noteDark: "SHHH.\nit's above you" },
   },
   {
     n: 2,
@@ -91,6 +114,7 @@ export const LEVELS: LevelDef[] = [
     pa: "PLEASE PAY BEFORE RETURNING TO YOUR VEHICLE",
     scrawl: "lights off",
     theme: { tint: "#c26a1c", tintA: 0.3, sky: "#a0571a", ground: "#2a1a0a", fog: "#3a2410", glow: "#ffb347", css: "lvl2" },
+    gui: { device: "PARK·N·PAY ATTENDANT", owner: "BAY", rows: ["COINS", "PAID", "PERMIT", "TORCH"], light: "TORCH", lightOn: "TORCH ON", screen: "255,150,40", burn: "P2", note: "feed the\nmachines", noteDark: "light OFF.\nthey come\nto light" },
   },
   {
     n: 3,
@@ -109,6 +133,7 @@ export const LEVELS: LevelDef[] = [
     pa: "ATTENTION GUESTS. THE PARTY IS STARTING =)",
     scrawl: "it's not a party",
     theme: { tint: "#3a1450", tintA: 0.2, sky: "#4a5a80", ground: "#2a1a30", fog: "#1a0a24", glow: "#ff4fa3", css: "lvl3" },
+    gui: { device: "FUNT█ME STAFF PAG", owner: "#7", rows: ["TOKENS", "TICKETS", "WRIST", "LIGHT"], light: "LIGHT", lightOn: "LIGHT ON", screen: "255,181,71", burn: "PAGE 07", note: "it only moves\nin the dark", noteDark: "DON'T LOOK AT IT" },
   },
   {
     n: 4,
@@ -127,6 +152,7 @@ export const LEVELS: LevelDef[] = [
     pa: "!!!!!!!!!!!!!!!!!!!!!!!!!",
     scrawl: "RUN",
     theme: { tint: "#7a0a0a", tintA: 0.35, sky: "#802020", ground: "#200606", fog: "#300808", glow: "#ff3a3a", css: "lvl4" },
+    gui: { device: "EMERGENCY BEACON", owner: "SURVIVOR", rows: ["COINS", "TICKET", "LIVES", "LIGHT"], light: "SLOW IT", lightOn: "LIGHT ON", screen: "255,60,50", burn: "SOS", note: "GO GO GO", noteDark: "RUN.\n(walk fast)" },
   },
 ];
 

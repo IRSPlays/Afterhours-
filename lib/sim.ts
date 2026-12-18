@@ -237,6 +237,9 @@ function ticketEarned(s: GameState, p: Player | null, x: number, y: number) {
   } else if (L.rule === "relay") spawnRelay(s);
 }
 
+/** The Lift counts as a hiding room (same time limit per blackout). */
+export const LIFT_ROOM = { id: "lift", name: "THE LIFT" };
+
 // ---------------------------------------------------------------- step
 
 export function step(s: GameState, dt: number) {
@@ -279,8 +282,9 @@ export function step(s: GameState, dt: number) {
     if (p.battery <= 0) p.flash = false;
     if (p.down) continue;
 
-    // hiding rooms
-    const room = s.rooms.find((r) => r.unlocked && dist(p, r) < T.room);
+    // hiding rooms, and the Lift: it's always there in the middle, and you can always get back into it
+    const inLift = dist(p, s.lift) < T.room && Math.abs((p.z ?? 0) - (s.lift.z ?? 0)) < 1.6;
+    const room = inLift ? LIFT_ROOM : s.rooms.find((r) => r.unlocked && dist(p, r) < T.room);
     if (room) {
       if (p.room !== room.id && dark && !p.roomKicked) emit(s, "safe", { pid: p.id, text: room.name });
       p.room = room.id;

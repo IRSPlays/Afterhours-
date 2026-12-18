@@ -944,7 +944,8 @@ export class World3D {
         if (c.name === "bal") c.position.x += Math.sin(t * 0.8 + i) * 0.0008;
       });
     }
-    // the Lift: always there (it's home). Its doors stand open when the level starts and once it's open.
+    // the Lift: always there, the middle of the map (home). Its doors always stand open: you can get back
+    // in any time to hide (it's a safe room); the lamp goes green once it can take you up.
     if (s.lift && s.phase !== "mapping") {
       const L = s.lift;
       const x = L.x - mx, z = my - L.y;
@@ -954,7 +955,7 @@ export class World3D {
       // faces back toward the start spot
       const far = Math.hypot(L.x, L.y) > 1;
       g.rotation.y = far ? Math.atan2(-L.x, L.y) : Math.PI;
-      const open = !!s.exit || (s.phase === "lights" && s.t - s.phaseStart < 12) ? 1 : 0;
+      const open = s.phase === "lift" ? 0 : 1;
       for (const side of ["doorL", "doorR"]) {
         const d = g.getObjectByName(side)!;
         const want = (side === "doorL" ? -1 : 1) * (0.28 + 0.52 * open);

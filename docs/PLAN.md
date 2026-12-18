@@ -8,6 +8,14 @@ Status: **in progress**. This file is updated as the work goes. Ticks show what'
 - **The Lift is the calibration spot** (where everyone stands and aims at the landmark at the start).
   Every level starts with the Lift doors opening there, and ends with everyone walking back into it.
   A "SET LIFT HERE" button while mapping can move it somewhere else (a hallway is good).
+- **The Lift is the centre and a safe room you can always get back into.** Its doors stay open in every
+  level; standing in it hides you like a hiding room (same time limit per blackout). The re-aim button
+  says **IN THE LIFT** when the Lift is on the start spot.
+- **Lift animation between levels:** the doors slide shut, the car clunks, rumbles, drops and the light
+  dies halfway, the floor lights (0–4) and the counter roll to the next level, then the doors open onto it.
+- **Each level has its own device in your hands** (the HUD): Level 0 a yellow M.E.G. field unit,
+  Level 1 a teal diving sonar, Level 2 a black/yellow car-park attendant's handset, Level 3 the FunTime staff
+  pager, Level 4 a red emergency beacon. Own labels, counters, screen colour (tracker too), buttons and notes.
 - A new **HOUSE** play space setting makes distances fit indoors: pickups within ~1.3 m (not
   through a wall into the next room), catches at ~1.6 m, flashlight reach ~8 m, monsters move at a slow walk.
 - Monsters walk the hallways you walked. The map also works out where the walls are (anywhere you

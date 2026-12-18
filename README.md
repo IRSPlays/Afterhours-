@@ -12,7 +12,10 @@ _(Screenshots are from a test browser with a fake green camera. On a phone, the 
 ## The five levels (played in your house)
 
 Map your house by walking it, then put **the Lift** on the start spot. Every level starts and ends in the Lift: get
-that level's golden ticket(s) and get everyone back in it to go down to the next one.
+that level's golden ticket(s) and get everyone back in it to ride up to the next one. The doors shut, the car
+shakes, the floor counter rolls, and they open on the next level. The Lift is the middle of the map and you can
+always get back into it to hide. Each level hands you a different device (the HUD): a yellow field unit, a diving
+sonar, a car-park handset, the FunTime staff pager and a red emergency beacon.
 
 | Level | Monster | How you get the ticket |
 | --- | --- | --- |

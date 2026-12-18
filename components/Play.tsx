@@ -10,7 +10,7 @@ import { basisProjector, gyroBasis, headingBasis } from "@/lib/camera";
 import type { World3D } from "@/lib/world3d";
 import { LENS_HALF, type Sensors } from "@/lib/sensors";
 import type { Session } from "@/lib/session";
-import { availableAction, LIFT_TIME, MAX_CRUMBS, MIN_CRUMBS, startLevel } from "@/lib/sim";
+import { availableAction, LIFT_ROOM, LIFT_TIME, MAX_CRUMBS, MIN_CRUMBS, startLevel } from "@/lib/sim";
 import { levelOf, LEVELS } from "@/lib/levels";
 import { mic, micLevel, startMic, stopMic } from "@/lib/mic";
 import type { GameEvent, GameState, MonsterKind, Phase } from "@/lib/types";
@@ -167,21 +167,38 @@ const PA: Record<Phase, string> = {
   lost: "PA: “Everyone is having FUN =)”",
 };
 
-/** The Lift ride between levels: doors shut, the floor counter rolls, the car shakes, music plays. */
-function LiftRide({ level, left }: { level: number; left: number }) {
-  const total = LIFT_TIME;
-  const k = 1 - left / total; // 0 → 1 through the ride
-  const next = Math.min(LEVELS.length - 1, level + 1);
+/** The Lift between levels. "ride": the doors slide shut, the car shakes and jolts, the floor counter rolls and
+ *  lands on the next level. "open": the doors open again onto the new level. It's all one CSS timeline started
+ *  from where the ride is now (negative delay), so a late join or a re-render doesn't restart it. */
+function LiftDoors({ mode, level, left = 0 }: { mode: "ride" | "open"; level: number; left?: number }) {
+  const [delay] = useState(() => (mode === "ride" ? -(LIFT_TIME - left) : 0));
+  const k = mode === "ride" ? 1 - left / LIFT_TIME : 1;
+  const next = Math.min(LEVELS.length - 1, mode === "ride" ? level + 1 : level);
+  const lit = mode === "open" || k > 0.82 ? next : level;
   // the counter shows garbage floors on the way up, then lands
-  const shown = k > 0.8 ? String(next) : k < 0.12 ? String(level) : ["?", "█", String(level), "−1", "∞", "=)", "!"][Math.floor(k * 37) % 7];
+  const shown = mode === "open" || k > 0.82 ? String(next) : k < 0.16 ? String(level) : ["?", "█", String(level), "−1", "∞", "=)", "!"][Math.floor(k * 37) % 7];
+  const msg = mode === "open"
+    ? LEVELS[next].name
+    : k > 0.82 ? `LEVEL ${next} · ${LEVELS[next].name}`
+      : k > 0.5 && k < 0.62 ? "…"
+        : ["PLEASE REMAIN CALM", "STAY IN THE LIFT", "GOING UP", "EVERYONE IS HAVING FUN =)"][Math.floor(k * 9) % 4];
   return (
-    <div className="lift-ride" style={{ ["--c" as string]: Math.min(1, k / 0.12, (1 - k) / 0.08).toFixed(3) }}>
-      <div className="lift-door l" />
-      <div className="lift-door r" />
-      <div className="lift-panel">
-        <div className="lift-floor">{shown}</div>
-        <div className="lift-arrow">▲</div>
-        <div className="lift-name">{k > 0.8 ? LEVELS[next].name : "GOING UP"}</div>
+    <div className={`lift-ride ${mode}`} style={{ ["--d" as string]: `${delay.toFixed(2)}s` }} aria-live="polite">
+      <div className="lift-car">
+        <div className="lift-door l"><i /></div>
+        <div className="lift-door r"><i /></div>
+        <div className="lift-head">
+          <div className="lift-floors">
+            {LEVELS.map((L) => <b key={L.n} className={L.n === lit ? "on" : ""}>{L.n}</b>)}
+          </div>
+          <span className="lift-arrow">▲</span>
+        </div>
+        <div className="lift-panel">
+          <div className="lift-floor">{shown}</div>
+          <div className="lift-name">{msg}</div>
+          {mode === "ride" && <div className="lift-sub">Anyone who was down gets back up with one wristband.</div>}
+        </div>
+        <div className="lift-dim" />
       </div>
     </div>
   );
@@ -197,11 +214,13 @@ function Pager({ hud, name, sense, trk, onLight, onPopper, onMenu }: {
 }) {
   const dark = hud.phase === "dark";
   const alarm = dark && hud.contacts > 0;
+  const L = levelOf(hud.level);
+  const G = L.gui;
   const frac = clamp(hud.battery / BATTERY_MAX, 0, 1);
   const segs = Math.ceil(frac * 6);
   const lives = Math.max(3, hud.lives);
   const status = hud.safe
-    ? `SAFE ROOM ${Math.ceil(hud.roomLeft)}s`
+    ? `${hud.safe === LIFT_ROOM.name ? "IN LIFT" : "SAFE ROOM"} ${Math.ceil(hud.roomLeft)}s`
     : dark
       ? `PWR ${"▮".repeat(Math.round((1 - hud.power) * 5))}${"▯".repeat(5 - Math.round((1 - hud.power) * 5))}`
       : hud.phase === "flicker"
@@ -211,22 +230,24 @@ function Pager({ hud, name, sense, trk, onLight, onPopper, onMenu }: {
           : `${hud.clock.slice(0, 8)} · OPEN`;
   const note = hud.phase === "mapping"
     ? "walk EVERY path first"
-    : dark
-      ? hud.flash ? "keep it ON the face" : "DON'T LOOK AT IT"
-      : hud.phase === "flicker"
-        ? "lights going.\nfind a room??"
-        : "it only moves\nin the dark";
+    : hud.safe === LIFT_ROOM.name
+      ? "in the Lift.\nsafe. for now."
+      : dark
+        ? L.cycle && hud.flash ? "keep it ON the face" : G.noteDark
+        : hud.phase === "flicker"
+          ? "lights going.\nget to the Lift??"
+          : G.note;
   const coin = hud.signal === null ? "" : hud.signal < 6 ? " · ◎ HOT" : hud.signal < 14 ? " · ◎ WARM" : "";
   return (
-    <div className={`pager ${alarm ? "alarm" : ""} ${hud.phase === "flicker" ? "flicker" : ""} ${dark ? "dark" : ""}`}>
+    <div className={`pager lv${L.n} ${alarm ? "alarm" : ""} ${hud.phase === "flicker" ? "flicker" : ""} ${dark ? "dark" : ""}`}>
       <div className="pg-body" aria-hidden="true" />
       <svg className="pg-crack" aria-hidden="true" viewBox="0 0 384 60" preserveAspectRatio="none">
         <path d="M272 6 L279 19 L276 31 L284 44 M279 19 L292 24 L301 22 M276 31 L262 38" />
       </svg>
       <i className="pg-screw" aria-hidden="true" />
       <i className="pg-hole" aria-hidden="true" />
-      <div className="pg-label" aria-hidden="true">FUNT█ME STAFF PAG</div>
-      <div className="pg-name">#7 ({name.slice(0, 10)})</div>
+      <div className="pg-label" aria-hidden="true">{G.device}</div>
+      <div className="pg-name">{G.owner} ({name.slice(0, 10)})</div>
       <div className="pg-led">
         <span>{alarm ? "PROXIM" : hud.phase === "flicker" ? "PWR?" : "RX"}</span>
         <i />
@@ -239,19 +260,19 @@ function Pager({ hud, name, sense, trk, onLight, onPopper, onMenu }: {
         </div>
         <div className="pg-stats">
           <div className="row">
-            <span>TOKENS</span>
+            <span>{G.rows[0]}</span>
             <b key={hud.coins} className="bumpy">{glitchText(String(hud.coins).padStart(3, "0"), alarm)}</b>
           </div>
           <div className="row tix">
-            <span>TICKETS</span>
+            <span>{G.rows[1]}</span>
             <b>{hud.tickets}/{hud.ticketsNeeded}</b>
           </div>
           <div className="row">
-            <span>WRIST</span>
+            <span>{G.rows[2]}</span>
             <b className="sq">{Array.from({ length: lives }, (_, i) => (i < hud.lives ? "■" : "□")).join("")}</b>
           </div>
           <div className={`row light ${frac < 0.17 ? "low" : ""}`}>
-            <span>LIGHT</span>
+            <span>{G.rows[3]}</span>
             <b>{fmt(hud.battery)}</b>
           </div>
           <div className="segs" aria-hidden="true">
@@ -260,7 +281,7 @@ function Pager({ hud, name, sense, trk, onLight, onPopper, onMenu }: {
           <div className="st">{status}</div>
           <div className="st dim">{sense}{coin}</div>
         </div>
-        <div className="burn" aria-hidden="true">PAGE 07</div>
+        <div className="burn" aria-hidden="true">{G.burn}</div>
         <div className="dead" aria-hidden="true" />
         <div className="roll" aria-hidden="true" />
         <svg className="glass" aria-hidden="true" viewBox="0 0 236 128" preserveAspectRatio="none">
@@ -275,7 +296,7 @@ function Pager({ hud, name, sense, trk, onLight, onPopper, onMenu }: {
         onClick={onLight}
         aria-label="Toggle flashlight"
       >
-        <span>{hud.flash ? "LIGHT ON" : "LIGHT"}</span>
+        <span>{hud.flash ? G.lightOn : G.light}</span>
       </button>
       <button className="pg-pop" disabled={hud.poppers <= 0 || hud.down} onClick={onPopper} aria-label="Throw party popper">
         <PopperIcon />×{hud.poppers}
@@ -365,6 +386,8 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
   }, [session]);
   const [hasCam, setHasCam] = useState(!!sensors.stream);
   const [bump, setBump] = useState(0);
+  // the Lift doors opening onto a new level (for a moment after the "level" event)
+  const [liftOpen, setLiftOpen] = useState<{ n: number; at: number } | null>(null);
 
   const flash = useRef(false);
   const local = useRef({ x: 0, y: 0, z: 0, simHeading: 0, joy: { x: 0, y: 0 }, gpsSeen: -1, distSeen: -1, tx: 0, ty: 0, keys: new Set<string>(), pfOn: false, drift: 0, lastT: -1, lastTAt: 0, hunters: new Set<string>(), sx: 0, sy: 0, run: 0, slowAt: 0, lumAt: 0, lum: 0.5 });
@@ -537,15 +560,21 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
         case "level": {
           const L = levelOf(e.n);
           sound.ding();
-          setTimeout(() => showCard({ kind: "lights", ...L.intro, dur: 9 }), 300);
+          sound.liftDoors(1.3, 0.55);
+          const at = Date.now();
+          setLiftOpen({ n: L.n, at });
+          setTimeout(() => setLiftOpen((o) => (o?.at === at ? null : o)), 2600);
+          setTimeout(() => showCard({ kind: "lights", ...L.intro, dur: 9 }), 1500);
           if (L.n !== 0 || (s?.t ?? 0) > 5) vibrate([60, 60, 60]);
           break;
         }
         case "liftgo":
+          // the doors shut (the ride itself is drawn by LiftDoors), the car starts, jolts halfway
           sound.ding();
-          setTimeout(() => sound.liftRumble(), 1200);
+          sound.liftDoors(1.4, 0.3);
+          setTimeout(() => sound.liftRumble(), 1700);
+          setTimeout(() => vibrate([250]), 6100);
           flash.current = false;
-          showCard({ kind: "exit", tag: "GOING UP", title: `LEVEL ${e.n}`, sub: `${e.text}. Stay in the Lift. Anyone who was down gets back up with one wristband.`, dur: 6 });
           vibrate([100, 200, 100, 200, 400]);
           break;
         case "relay":
@@ -923,7 +952,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
             trkAt.current = nowMs;
             t2.setTransform(dpr, 0, 0, dpr, 0, 0);
             t2.clearRect(0, 0, tw, th);
-            drawRadar(vw, { ctx: t2, cx: tw / 2, cy: th / 2 - 4, R: Math.min(tw, th) / 2 - 10, alarm: dark && danger > 0 });
+            drawRadar(vw, { ctx: t2, cx: tw / 2, cy: th / 2 - 4, R: Math.min(tw, th) / 2 - 10, alarm: dark && danger > 0, scr: LV.gui.screen });
           }
         }
         if (gl.current) {
@@ -986,7 +1015,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           const d = dist(L, it);
           if (signal === null || d < signal) signal = d;
         }
-        const room = me.room ? s.rooms.find((r) => r.id === me.room) : null;
+        const room = me.room === LIFT_ROOM.id ? LIFT_ROOM : me.room ? s.rooms.find((r) => r.id === me.room) : null;
         setHud({
           phase: s.phase,
           clock: camClock(s.t),
@@ -1329,7 +1358,8 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
               TICKET RUNS IN <b>{Math.ceil(hud.due)}s</b>
             </div>
           )}
-          {hud.phase === "lift" && <LiftRide level={hud.level} left={hud.liftLeft} />}
+          {hud.phase === "lift" && <LiftDoors mode="ride" level={hud.level} left={hud.liftLeft} />}
+          {hud.phase !== "lift" && liftOpen !== null && <LiftDoors key={liftOpen.at} mode="open" level={liftOpen.n} />}
 
           <div className="toasts">
             {toasts.map((t) => (
@@ -1347,7 +1377,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
                 setCalibrated(false);
               }}
             >
-              ⌖ AT START <small>RE-AIM</small>
+              {s && Math.hypot(s.lift.x, s.lift.y) < 1 ? <>⌖ IN THE LIFT <small>RE-AIM</small></> : <>⌖ AT START <small>RE-AIM</small></>}
             </button>
           )}
 

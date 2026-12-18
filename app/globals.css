@@ -1055,20 +1055,129 @@ html.lean .cam-scratch { animation: none; }
 .relay-timer b { font-size: 22px; color: #fff; }
 .relay-timer.hot { animation: blink 0.5s steps(2) infinite; }
 
-/* the Lift ride */
-.lift-ride { position: absolute; inset: 0; pointer-events: none; z-index: 30; overflow: hidden; }
+/* the Lift: doors shut, the ride, doors open (components/Play.tsx LiftDoors). One 11 s timeline for the ride
+   (LIFT_TIME), one 2.4 s for the opening; --d is a negative delay so the ride picks up where it really is. */
+.lift-ride { position: absolute; inset: 0; pointer-events: none; z-index: 30; overflow: hidden; --steel: linear-gradient(90deg, #55595d, #9da2a6 18%, #70757a 46%, #b2b7bb 74%, #5d6166); }
+.lift-car { position: absolute; inset: 0; }
+.lift-ride.ride .lift-car { animation: liftCar 11s linear var(--d) both; }
 .lift-door {
-  position: absolute; top: 0; bottom: 0; width: 50%;
-  background: linear-gradient(90deg, #2b2b2b, #5a5a5a 40%, #3a3a3a 60%, #222), repeating-linear-gradient(0deg, rgba(255,255,255,0.03) 0 2px, transparent 2px 6px);
-  background-blend-mode: overlay; box-shadow: inset 0 0 40px rgba(0,0,0,0.8);
+  position: absolute; top: 0; bottom: 0; width: 50.5%;
+  background: repeating-linear-gradient(90deg, rgba(255,255,255,0.05) 0 1px, rgba(0,0,0,0.05) 1px 3px), var(--steel);
+  box-shadow: inset 0 0 60px rgba(0,0,0,0.65), inset 0 0 0 1px rgba(0,0,0,0.5);
 }
-.lift-door.l { left: 0; transform: translateX(calc((var(--c) - 1) * 100%)); border-right: 2px solid #111; }
-.lift-door.r { right: 0; transform: translateX(calc((1 - var(--c)) * 100%)); border-left: 2px solid #111; }
+.lift-door::before { content: ""; position: absolute; inset: 0; background: url("/tex/scratches.jpg") center / 260px; mix-blend-mode: screen; opacity: 0.25; }
+/* a kick plate at the bottom and a strip of rubber on the meeting edge */
+.lift-door::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 13%; background: repeating-linear-gradient(135deg, #3a3d40 0 6px, #4a4e52 6px 12px); box-shadow: 0 -2px 0 rgba(0,0,0,0.5); }
+.lift-door i { position: absolute; top: 0; bottom: 0; width: 6px; background: linear-gradient(90deg, #111, #2a2a2a); }
+.lift-door.l { left: 0; } .lift-door.l i { right: 0; }
+.lift-door.r { right: 0; } .lift-door.r i { left: 0; }
+.lift-ride.ride .lift-door.l { animation: liftShutL 11s var(--d) both; }
+.lift-ride.ride .lift-door.r { animation: liftShutR 11s var(--d) both; }
+.lift-ride.open .lift-door.l { animation: liftOpenL 2.4s both; }
+.lift-ride.open .lift-door.r { animation: liftOpenR 2.4s both; }
+@keyframes liftShutL { 0%, 3% { transform: translateX(-101%); animation-timing-function: cubic-bezier(.5,0,.8,.6); } 13% { transform: translateX(1.5%); } 14.5%, 100% { transform: none; } }
+@keyframes liftShutR { 0%, 3% { transform: translateX(101%); animation-timing-function: cubic-bezier(.5,0,.8,.6); } 13% { transform: translateX(-1.5%); } 14.5%, 100% { transform: none; } }
+@keyframes liftOpenL { 0%, 24% { transform: none; animation-timing-function: cubic-bezier(.3,0,.2,1); } 72%, 100% { transform: translateX(-101%); } }
+@keyframes liftOpenR { 0%, 24% { transform: none; animation-timing-function: cubic-bezier(.3,0,.2,1); } 72%, 100% { transform: translateX(101%); } }
+/* the car: a clunk when the doors meet, a rumble, a drop halfway, a hard stop */
+@keyframes liftCar {
+  0%, 14% { transform: none; } 14.8% { transform: translateY(5px); } 16% { transform: none; }
+  20%, 30%, 40%, 70%, 80% { transform: translate(0.5px, 1px); } 25%, 35%, 45%, 75%, 85% { transform: translate(-0.5px, -1px); }
+  55% { transform: none; } 55.6% { transform: translateY(16px) rotate(0.4deg); } 57% { transform: translateY(-4px); } 59% { transform: none; }
+  92% { transform: none; } 93% { transform: translateY(7px); } 95%, 100% { transform: none; }
+}
+/* the header over the doors: which floor */
+.lift-head {
+  position: absolute; left: 0; right: 0; top: 0; height: calc(64px + var(--safe-t)); padding-top: var(--safe-t); z-index: 2;
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  background: linear-gradient(#26282a, #3d4043 70%, #1a1b1c); box-shadow: 0 4px 10px rgba(0,0,0,0.6);
+}
+.lift-floors { display: flex; gap: 8px; }
+.lift-floors b {
+  width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-family: var(--display); font-size: 17px; font-weight: 400;
+  color: #555; background: radial-gradient(circle at 40% 35%, #2c2c2c, #111); box-shadow: inset 0 1px 0 rgba(255,255,255,0.15), 0 1px 0 #000;
+}
+.lift-floors b.on { color: #fff3d6; background: radial-gradient(circle at 40% 35%, #ffcf6e, #ff7a1a 60%, #9a2a00); box-shadow: 0 0 14px rgba(255,140,40,0.9); }
+.lift-arrow { font-size: 20px; color: #ff5a3a; text-shadow: 0 0 10px rgba(255,80,40,0.8); animation: blink 0.8s steps(2) infinite; }
+.lift-ride.open .lift-arrow { animation: none; opacity: 0.25; }
+/* the counter, screwed onto the closed doors */
 .lift-panel {
-  position: absolute; left: 50%; top: 22%; transform: translateX(-50%); text-align: center; opacity: var(--c);
-  padding: 18px 26px; background: #0b0b0b; border: 3px solid #444; border-radius: 6px; animation: liftShake 0.18s infinite;
+  position: absolute; left: 50%; top: 26%; transform: translateX(-50%); z-index: 1; text-align: center; width: min(300px, 82vw);
+  padding: 16px 18px 14px; background: #0b0b0b; border: 3px solid #4a4d50; border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,0.7);
 }
-.lift-floor { font-family: var(--display); font-size: 92px; line-height: 1; color: #ff5a3a; text-shadow: 0 0 18px rgba(255,80,40,0.8); min-width: 1.2em; }
-.lift-arrow { font-size: 22px; color: #ff5a3a; animation: blink 0.8s steps(2) infinite; }
-.lift-name { font-family: var(--hud); font-size: 12px; letter-spacing: 0.25em; color: #bbb; margin-top: 6px; }
-@keyframes liftShake { 0%, 100% { margin-top: 0; } 25% { margin-top: 1px; } 75% { margin-top: -1px; } }
+.lift-ride.ride .lift-panel { animation: liftPanelIn 11s var(--d) both; }
+.lift-ride.open .lift-panel { animation: liftPanelOut 2.4s both; }
+@keyframes liftPanelIn { 0%, 13% { opacity: 0; } 17%, 100% { opacity: 1; } }
+@keyframes liftPanelOut { 0%, 20% { opacity: 1; } 34%, 100% { opacity: 0; } }
+.lift-floor { font-family: var(--display); font-size: 92px; line-height: 1; color: #ff5a3a; text-shadow: 0 0 18px rgba(255,80,40,0.8); }
+.lift-name { font-family: var(--hud); font-size: 12px; letter-spacing: 0.22em; color: #ccc; margin-top: 8px; min-height: 1.2em; }
+.lift-sub { font-family: var(--type); font-size: 11px; color: #8a8a8a; margin-top: 8px; line-height: 1.35; }
+/* the ceiling light dies for a moment when the car drops */
+.lift-dim { position: absolute; inset: -20px; background: #000; opacity: 0; z-index: 3; }
+.lift-ride.ride .lift-dim { animation: liftDim 11s steps(1) var(--d) both; }
+@keyframes liftDim { 0%, 55% { opacity: 0; } 55.6% { opacity: 0.9; } 56.4% { opacity: 0.3; } 57% { opacity: 0.95; } 59.5% { opacity: 0.5; } 60.5%, 100% { opacity: 0; } }
+/* the new level shows through as the doors open, then it all goes */
+.lift-ride.open { animation: liftGone 2.4s both; }
+@keyframes liftGone { 0%, 82% { opacity: 1; } 100% { opacity: 0; } }
+.lowfx .lift-door::before { display: none; }
+
+/* ---------------------------------------------------------------- the device in your hands, per level
+   (lib/levels.ts gui). Level 3 is the original FunTime staff pager; the others are reskins of the same
+   layout: body, screen colour, the big button and the note stuck to it. */
+.pager.lv0 .pg-body { background: linear-gradient(170deg, #d6c35c, #b39a36 45%, #7d6a1f); }
+.pager.lv0 .pg-label { background: #2b2a1c; color: #e6d97a; font-family: var(--hud); letter-spacing: 2px; font-size: 11px; clip-path: none; rotate: 0deg; padding: 2px 8px; }
+.pager.lv0:not(.alarm) .crt { --c: rgb(214,232,92); border-color: #24250f;
+  background: repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0 2px, rgba(0,0,0,0.3) 2px 3px), radial-gradient(ellipse at 45% 45%, #2e3608 0%, #161b03 70%, #070900 100%);
+  box-shadow: inset 0 0 22px rgba(200,230,60,0.3); }
+.pager.lv0 .pg-light { background: radial-gradient(circle at 40% 30%, #6b6d62, #3c3e36 70%); box-shadow: 0 6px 0 #1e1f1a, inset 0 2px 0 rgba(255,255,255,0.2); color: #e9e2a8; }
+.pager.lv0 .pg-light.on { background: radial-gradient(circle at 42% 34%, #fbffd0, #e3ee6a 55%, #8f9a1a); color: #232400; box-shadow: 0 2px 0 #1e1f1a, 0 0 30px rgba(220,240,90,0.7); }
+.pager.lv0 .sticky { background: #e9e4c8; rotate: -4deg; }
+
+.pager.lv1 .pg-body { background: linear-gradient(170deg, #2d5050, #1d3838 45%, #0f2222); box-shadow: inset 0 5px 0 #e0661c, inset 0 7px 0 rgba(0,0,0,0.4); }
+.pager.lv1 .pg-crack { stroke: rgba(160,220,210,0.35); }
+.pager.lv1 .pg-label { background: #e0661c; color: #10201f; }
+.pager.lv1 .pg-name { color: #d8f5ee; font-family: var(--hud); }
+.pager.lv1 .pg-led { color: #9fd8cf; }
+.pager.lv1 .pg-screw { background: #8a9a98; }
+.pager.lv1:not(.alarm) .crt { --c: rgb(80,255,220); border-color: #091615;
+  background: repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0 2px, rgba(0,0,0,0.3) 2px 3px), radial-gradient(ellipse at 45% 45%, #06302b 0%, #021715 70%, #000807 100%);
+  box-shadow: inset 0 0 22px rgba(60,255,220,0.3); }
+.pager.lv1 .crt .roll { background: linear-gradient(90deg, transparent, rgba(80,255,220,0.2) 30%, transparent 60%); }
+.pager.lv1 .pg-light { background: radial-gradient(circle at 40% 30%, #ff9a4a, #d0560f 70%); box-shadow: 0 6px 0 #6a2603, inset 0 2px 0 rgba(255,255,255,0.3); }
+.pager.lv1 .pg-pop, .pager.lv1 .pg-menu { background: linear-gradient(#2e4644, #172928); color: #bfe9e2; box-shadow: 0 5px 0 #071211, inset 0 2px 0 rgba(255,255,255,0.12); }
+.pager.lv1 .sticky { background: #c9cfc4; color: #10201f; rotate: 3deg; font-family: var(--hud); font-size: 12px; }
+
+.pager.lv2 .pg-body { background: repeating-linear-gradient(135deg, #f2c230 0 14px, #161616 14px 28px) top / 100% 12px no-repeat, linear-gradient(170deg, #2c2c2c, #1b1b1b 50%, #0d0d0d); }
+.pager.lv2 .pg-crack { stroke: rgba(200,200,200,0.3); }
+.pager.lv2 .pg-label { background: #f2c230; color: #111; top: 14px; }
+.pager.lv2 .pg-name { color: #f2c230; font-family: var(--hud); top: 14px; }
+.pager.lv2 .pg-led { color: #aaa; top: 16px; }
+.pager.lv2:not(.alarm) .crt { --c: rgb(255,150,40); border-color: #050505;
+  background: repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0 2px, rgba(0,0,0,0.35) 2px 3px), radial-gradient(ellipse at 45% 45%, #2a1404 0%, #140800 70%, #050200 100%); }
+.pager.lv2 .pg-light { background: radial-gradient(circle at 40% 30%, #ffe27a, #f2b818 70%); box-shadow: 0 6px 0 #7a5a00, inset 0 2px 0 rgba(255,255,255,0.4); color: #1a1400; }
+.pager.lv2 .pg-light.on { background: radial-gradient(circle at 42% 34%, #fffbe0, #ffd84a 55%, #d08a00); color: #1a1400; }
+.pager.lv2 .pg-pop, .pager.lv2 .pg-menu { background: linear-gradient(#3a3a3a, #202020); color: #f2c230; }
+.pager.lv2 .sticky { background: #f4f1ea; color: #222; rotate: -5deg; border-top: 10px solid #ff8a1f; font-family: var(--hud); font-size: 12px; }
+
+.pager.lv4 .pg-body { background: linear-gradient(170deg, #c8392c, #9a1f16 45%, #5e0e09); }
+.pager.lv4 .pg-crack { stroke: rgba(20,0,0,0.8); stroke-width: 2; }
+.pager.lv4 .pg-label { background: #f4ece4; color: #a1150c; letter-spacing: 4px; }
+.pager.lv4 .pg-name { color: #fff0e8; }
+.pager.lv4 .pg-led { color: #ffd6cf; }
+.pager.lv4 .pg-led i { background: #ff2a1a; box-shadow: 0 0 10px #ff2a1a; animation: blink 0.7s steps(2) infinite; }
+.pager.lv4:not(.alarm) .crt { --c: rgb(255,70,55); border-color: #1d0302;
+  background: repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0 2px, rgba(0,0,0,0.35) 2px 3px), radial-gradient(ellipse at 45% 45%, #3a0604 0%, #1a0201 70%, #080000 100%);
+  box-shadow: inset 0 0 22px rgba(255,50,40,0.35); }
+.pager.lv4 .crt .roll { background: linear-gradient(90deg, transparent, rgba(255,60,50,0.22) 30%, transparent 60%); }
+.pager.lv4 .pg-light { background: radial-gradient(circle at 40% 30%, #f6f6f6, #b9b9b9 70%); box-shadow: 0 6px 0 #555, inset 0 2px 0 #fff; color: #9a1209; }
+.pager.lv4 .pg-light.on { background: radial-gradient(circle at 42% 34%, #fff, #ffd2c8 55%, #e04030); color: #3a0000; }
+.pager.lv4 .pg-pop, .pager.lv4 .pg-menu { background: linear-gradient(#4a1512, #2a0806); color: #ffd6cf; }
+.pager.lv4 .sticky { background: #f0e6d8; color: #9a0d06; rotate: -7deg; }
+.pager.lv4 .pg-stats .tix b { color: #fff; }
+.pager.lv0 .pg-stats .tix b { color: #fff6b0; }
+.pager.lv1 .pg-stats .tix b { color: #ffb070; }
+/* only the old FunTime pager has the tape over its label */
+.pager:not(.lv3) .pg-tape { display: none; }
+.pager:not(.lv3) .pg-label { left: 26px; max-width: 40%; }
+.pager.lv4 .pg-label { letter-spacing: 2px; }
+.pager:not(.lv3) .pg-name { max-width: 30%; }
