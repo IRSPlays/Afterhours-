@@ -263,7 +263,7 @@ function MapPicker({ session, onPick }: { session: Session; onPick: () => void }
   );
 }
 
-export default function Lobby(props: { mode: LobbyMode; name: string; sensors: Sensors; sound: Sound; onBack: () => void; onStart: (s: Session) => void }) {
+export default function Lobby(props: { mode: LobbyMode; name: string; level?: number; sensors: Sensors; sound: Sound; onBack: () => void; onStart: (s: Session) => void }) {
   const { mode, name, sensors, sound } = props;
   const [session, setSession] = useState<Session | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -314,16 +314,22 @@ export default function Lobby(props: { mode: LobbyMode; name: string; sensors: S
     setError(null);
     setBusy(true);
     try {
-      watch(await Session.host(name));
+      const s = await Session.host(name);
+      if (props.level) s.setSettings({ level: props.level });
+      watch(s);
     } catch (e) {
       setError((e as Error).message);
     }
     setBusy(false);
-  }, [name, watch]);
+  }, [name, watch, props.level]);
 
   useEffect(() => {
     if (mode === "host") createHost();
-    if (mode === "solo") watch(Session.solo(name));
+    if (mode === "solo") {
+      const s = Session.solo(name);
+      if (props.level) s.setSettings({ level: props.level });
+      watch(s);
+    }
     const iv = setInterval(rerender, 500);
     return () => clearInterval(iv);
     // eslint-disable-next-line react-hooks/exhaustive-deps

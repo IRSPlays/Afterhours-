@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { install, isIOS, offline } from "@/lib/offline";
 import { drawGuest } from "@/lib/render";
 import { perf } from "@/lib/perf";
+import { LEVELS } from "@/lib/levels";
 import type { LobbyMode } from "./Lobby";
 import type { TitleScene } from "@/lib/title3d";
 
@@ -100,7 +101,50 @@ function PeekingGuest() {
   );
 }
 
-export default function Title(props: { name: string; setName: (s: string) => void; onGo: (m: LobbyMode) => void; onHowTo: () => void; onKey?: () => void }) {
+/** The five levels as the title screen's floor directory: what lives there, and how you get its ticket. */
+const FLOORS = [
+  { who: "THE BACTERIA", how: "It only sees you move. Follow the hum to the ticket pieces." },
+  { who: "THE CRAWLERS", how: "They hang from the ceiling and hear you. Crystals glow with your light OFF." },
+  { who: "THE HEADLIGHTS", how: "Your torch draws them in. Feed coins to the pay machines." },
+  { who: "THE PARTY GUESTS", how: "Smiley masks, clowns and ghosts. Golden tickets in the blackouts." },
+  { who: "THE RUNNER", how: "It weeps until it sees you. One ticket at a time, on a timer." },
+];
+
+/** The Lift's call panel on the title screen: the five floors, the one you start on lit up. */
+function FloorDirectory({ level, setLevel }: { level: number; setLevel: (n: number) => void }) {
+  const L = LEVELS[level] ?? LEVELS[0];
+  const F = FLOORS[L.n];
+  return (
+    <div className="floors" style={{ ["--g" as string]: L.theme.glow }}>
+      <div className="fl-head">
+        <span>THE LIFT · START ON</span>
+        <span className="fl-arrow">▲</span>
+      </div>
+      <div className="fl-btns" role="radiogroup" aria-label="Starting level">
+        {LEVELS.map((x) => (
+          <button
+            key={x.n}
+            role="radio"
+            aria-checked={x.n === L.n}
+            className={x.n === L.n ? "on" : ""}
+            style={{ ["--g" as string]: x.theme.glow }}
+            onClick={() => setLevel(x.n)}
+          >
+            {x.n}
+          </button>
+        ))}
+      </div>
+      <div key={L.n} className="fl-info">
+        <b>LEVEL {L.n} · {L.name}</b>
+        <span className="fl-who">{F.who}</span>
+        <span className="fl-how">{F.how}</span>
+        <span className="fl-then">{L.n < LEVELS.length - 1 ? `then the Lift goes up to ${LEVELS.length - 1}` : "the last floor: get out"}</span>
+      </div>
+    </div>
+  );
+}
+
+export default function Title(props: { name: string; setName: (s: string) => void; level: number; setLevel: (n: number) => void; onGo: (m: LobbyMode) => void; onHowTo: () => void; onKey?: () => void }) {
   return (
     <>
       <div className="wallpaper" />
@@ -114,15 +158,16 @@ export default function Title(props: { name: string; setName: (s: string) => voi
           AFTERHOURS
         </h1>
         <p className="level-tag">
-          LEVEL <b>FUN =)</b>
+          <b>THE LIFT</b>
           <br />
-          the funfair that never closes. the lights don&apos;t stay on forever.
+          five floors under your house. one lift. get everyone back in it.
         </p>
 
         <div className="pa home-pa">
-          <span>PA: “The park is now closed. Staff, please report for your shift.”</span>
+          <span>PA: “Doors closing. Going up. Please remain calm.”</span>
         </div>
-        <div className="scrawl home-scrawl">don&apos;t take the night shift</div>
+        <FloorDirectory level={props.level} setLevel={props.setLevel} />
+        <div className="scrawl home-scrawl">don&apos;t leave the lift</div>
 
         <div className="pager home-pager">
           <div className="pg-body" aria-hidden="true" />

@@ -17,6 +17,8 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>("title");
   const [mode, setMode] = useState<LobbyMode>("host");
   const [name, setName] = useState("");
+  // the level picked on the title screen's floor directory (the Lobby starts on it)
+  const [level, setLevel] = useState(0);
   const [session, setSession] = useState<Session | null>(null);
   const sensors = useMemo(() => new Sensors(), []);
   const sound = useMemo(() => new Sound(), []);
@@ -28,6 +30,8 @@ export default function App() {
     initOffline();
     try {
       setName(localStorage.getItem("ah-name") || "");
+      const lv = Number(localStorage.getItem("ah-level"));
+      if (lv >= 0 && lv <= 4) setLevel(lv);
     } catch {
       /* private mode */
     }
@@ -74,12 +78,13 @@ export default function App() {
 
   return (
     <>
-      {screen === "title" && <Title name={name} setName={setName} onGo={go} onHowTo={() => { sound.init(); sound.paper(); setScreen("howto"); }} onKey={() => sound.key()} />}
+      {screen === "title" && <Title name={name} setName={setName} level={level} setLevel={(n) => { sound.init(); sound.click(); setLevel(n); try { localStorage.setItem("ah-level", String(n)); } catch { /* ignore */ } }} onGo={go} onHowTo={() => { sound.init(); sound.paper(); setScreen("howto"); }} onKey={() => sound.key()} />}
       {screen === "howto" && <HowTo onBack={() => { sound.paper(); setScreen("title"); }} />}
       {screen === "lobby" && (
         <Lobby
           mode={mode}
           name={name}
+          level={level}
           sensors={sensors}
           sound={sound}
           onBack={exitToTitle}
