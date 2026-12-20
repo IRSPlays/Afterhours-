@@ -141,7 +141,7 @@ Each level gets its own **core action**, **threat**, **way to win**, **pressure*
 ---
 
 ## Build order (each step is a playable commit)
-- [ ] M1. Map v2 data model + old maps still load + share to all phones
+- [x] M1. Map v2 data model + old maps still load + share to all phones (lib/house.ts, lib/maps.ts, lib/mapdraw.ts; lobby map cards with drawings, stats, share file / import, bin with undo, host map shown on every phone with KEEP A COPY)
 - [ ] M2. Better walking: stride calibration, straight-wall snap, loop closing at the Lift, trails
 - [ ] M3. Room-by-room mapping and tags (door, stairs, hiding spot, furniture, no-go)
 - [ ] M4. Map editor: view, pan/zoom, undo, auto-fix, erase, draw paths/walls/doors/rooms, place tags

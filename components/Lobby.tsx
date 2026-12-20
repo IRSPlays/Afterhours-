@@ -10,7 +10,10 @@ import { perf, setLow, setRes, type Res } from "@/lib/perf";
 import { iceServers } from "@/lib/net";
 import type { BackCamera, CamMode, Lens, Sensors } from "@/lib/sensors";
 import { Session } from "@/lib/session";
-import { cleanName, defaultMapName, deleteMap, listMaps, renameMap, type SavedMap } from "@/lib/maps";
+import { cleanName, defaultMapName, deleteMap, exportMap, getMap, listMaps, mapsKB, putMap, readPacket, renameMap, savePacket, type SavedMap } from "@/lib/maps";
+import { houseStats, type House } from "@/lib/house";
+import { drawHouse, fitCanvas, fitView } from "@/lib/mapdraw";
+import type { Crumb } from "@/lib/types";
 
 export type LobbyMode = "host" | "join" | "solo";
 
@@ -178,87 +181,263 @@ function CameraPicker({ sensors, sound }: { sensors: Sensors; sound: Sound }) {
 }
 
 const ago = (t: number) => {
+  const m = Math.floor((Date.now() - t) / 60000);
+  if (m < 2) return "JUST NOW";
+  if (m < 60) return `${m} MIN AGO`;
   const d = Math.floor((Date.now() - t) / 86400000);
-  return d <= 0 ? "TODAY" : d === 1 ? "YESTERDAY" : `${d} DAYS AGO`;
+  const today = new Date().toDateString() === new Date(t).toDateString();
+  return today ? "TODAY" : d <= 1 ? "YESTERDAY" : `${d} DAYS AGO`;
 };
 
-/** Saved walked maps on this phone: pick one, walk a new one, rename or bin them. */
+/** A drawing of a saved map: trails, rooms, walls, doors, tags, the start spot and the Lift. */
+function MapView({ house, crumbs, lift, className, byWalker }: { house: House; crumbs: Crumb[]; lift?: Crumb; className: string; byWalker?: boolean }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const c = ref.current;
+    if (!c) return;
+    const draw = () => {
+      const { ctx, w, h } = fitCanvas(c);
+      if (!w || !h) return;
+      drawHouse(ctx, w, h, house, crumbs, lift, fitView(house, crumbs, w, h, lift, w < 90 ? 11 : 22), { byWalker, grid: w >= 90 });
+    };
+    draw();
+    const ro = new ResizeObserver(draw);
+    ro.observe(c);
+    return () => ro.disconnect();
+  }, [house, crumbs, lift, byWalker]);
+  return <canvas ref={ref} className={className} />;
+}
+
+function statLine(m: { house: House; crumbs: Crumb[] }) {
+  const st = houseStats(m.house, m.crumbs);
+  const bits = [`${st.walked} M WALKED`, `~${st.area} M²`, `${st.size[0]}×${st.size[1]} M`];
+  if (st.rooms) bits.push(`${st.rooms} ROOM${st.rooms > 1 ? "S" : ""}`);
+  if (st.doors) bits.push(`${st.doors} DOOR${st.doors > 1 ? "S" : ""}`);
+  if (st.hides) bits.push(`${st.hides} HIDING`);
+  if (st.floors > 1) bits.push(`${st.floors} FLOORS`);
+  return bits.join(" · ");
+}
+
+/** Saved walked maps on this phone: pick one, walk a new one, rename, share, import or bin them. */
 function MapPicker({ session, onPick }: { session: Session; onPick: () => void }) {
   const [maps, setMaps] = useState<SavedMap[]>([]);
   const [plan, setPlan] = useState(session.mapPlan);
-  useEffect(() => {
+  const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [binned, setBinned] = useState<SavedMap | null>(null);
+  const [kb, setKb] = useState(0);
+  const file = useRef<HTMLInputElement>(null);
+  const undoTimer = useRef(0);
+
+  const refresh = () => {
     const all = listMaps();
     setMaps(all);
-    // last-played map is the default: you usually play the same playground again
+    setKb(mapsKB());
+    return all;
+  };
+  useEffect(() => {
+    const all = refresh();
+    // last-played map is the default: you usually play the same house again
     if (all[0] && !session.mapPlan.id && session.mapPlan.mode === "new" && !session.mapPlan.name) apply({ mode: "saved", id: all[0].id, name: all[0].name, spot: all[0].spot });
     else if (!session.mapPlan.name) apply({ mode: "new", id: null, name: defaultMapName(), spot: "" });
+    else session.shareMap(session.mapPlan.mode === "saved" ? session.mapPlan.id : null);
+    return () => clearTimeout(undoTimer.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   function apply(p: Session["mapPlan"]) {
+    const changed = p.mode !== session.mapPlan.mode || p.id !== session.mapPlan.id;
     session.mapPlan = p;
     setPlan(p);
     session.setSettings({ mapName: cleanName(p.name) || undefined, mapSpot: p.spot.trim() || undefined });
+    // the other phones see the picked map (and can keep a copy)
+    if (changed || !session.mapPlan.name) session.shareMap(p.mode === "saved" ? p.id : null);
     onPick();
   }
   const edit = (patch: Partial<Session["mapPlan"]>) => {
     const p = { ...plan, ...patch };
     if (p.mode === "saved" && p.id) {
       renameMap(p.id, p.name, p.spot);
-      setMaps(listMaps());
+      refresh();
+      session.shareMap(p.id);
     }
     apply(p);
   };
   const bin = (m: SavedMap) => {
-    if (!confirm(`Throw away "${m.name}"? You'd have to walk it again.`)) return;
-    deleteMap(m.id);
-    const rest = listMaps();
-    setMaps(rest);
-    if (plan.id === m.id) apply({ mode: "new", id: null, name: defaultMapName(), spot: "" });
+    const gone = deleteMap(m.id);
+    const rest = refresh();
+    setBinned(gone);
+    setNote(null);
+    clearTimeout(undoTimer.current);
+    undoTimer.current = window.setTimeout(() => setBinned(null), 8000);
+    if (plan.id === m.id) {
+      if (rest[0]) apply({ mode: "saved", id: rest[0].id, name: rest[0].name, spot: rest[0].spot });
+      else apply({ mode: "new", id: null, name: defaultMapName(), spot: "" });
+    }
+  };
+  const undo = () => {
+    if (!binned) return;
+    if (!putMap(binned)) setNote({ text: "Couldn't put it back: this phone's storage is full.", bad: true });
+    refresh();
+    apply({ mode: "saved", id: binned.id, name: binned.name, spot: binned.spot });
+    setBinned(null);
+  };
+  const share = async (m: SavedMap) => {
+    try {
+      const how = await exportMap(m);
+      if (how === "downloaded") setNote({ text: `Saved ${m.name} as a file. Send it to another phone and tap IMPORT there.` });
+      else if (how === "shared") setNote({ text: `Sent ${m.name}. On the other phone: save the file, then IMPORT it here.` });
+    } catch {
+      setNote({ text: "Couldn't make the file on this phone.", bad: true });
+    }
+  };
+  const importFile = async (f: File | undefined) => {
+    if (!f) return;
+    try {
+      if (f.size > 3_000_000) throw new Error("That file is far too big to be a map.");
+      const p = readPacket(await f.text());
+      const had = getMap(p.id);
+      const m = savePacket(p, "FILE");
+      if (!m) throw new Error("This phone's storage is full. Bin a map you don't play, then try again.");
+      refresh();
+      setBinned(null);
+      apply({ mode: "saved", id: m.id, name: m.name, spot: m.spot });
+      setNote({ text: had ? `Updated ${m.name} with the copy from the file.` : `Imported ${m.name}. Calibrate on its start spot to play it.` });
+    } catch (e) {
+      setNote({ text: (e as Error).message || "Couldn't read that file.", bad: true });
+    }
+    if (file.current) file.current.value = "";
   };
 
   const sel = plan.mode === "saved" ? maps.find((m) => m.id === plan.id) : null;
+  const rewalk = plan.mode === "new" && plan.id ? getMap(plan.id) : null;
   return (
-    <div className="field">
-      <label>WHICH MAP · SAVED ON THIS PHONE</label>
+    <div className="field mappick">
+      <div className="mp-head">
+        <label>WHICH MAP · SAVED ON THIS PHONE</label>
+        <button className="mp-import" onClick={() => file.current?.click()}>
+          ⇩ IMPORT
+        </button>
+        <input ref={file} type="file" accept=".json,application/json,text/plain" hidden onChange={(e) => importFile(e.target.files?.[0])} />
+      </div>
       <div className="maplist">
         <button className={`maprow new ${plan.mode === "new" && !plan.id ? "on" : ""}`} onClick={() => apply({ mode: "new", id: null, name: defaultMapName(), spot: "" })}>
           <b>+ WALK A NEW MAP</b>
-          <small>WALK THE PATHS FIRST · SAVED WHEN YOU TAP DONE</small>
+          <small>EVERYONE WALKS THE HOUSE FIRST · KEPT ON THIS PHONE WHEN YOU TAP DONE</small>
         </button>
         {maps.map((m) => (
           <div className={`maprow ${plan.id === m.id ? "on" : ""}`} key={m.id}>
             <button className="pick" onClick={() => apply({ mode: "saved", id: m.id, name: m.name, spot: m.spot })}>
-              <b>{m.name}</b>
-              <small>
-                {m.crumbs.length} SPOTS · {ago(m.updated)} · PLAYED {m.plays}×
-              </small>
-            </button>
-            <button className="bin" aria-label={`Delete ${m.name}`} onClick={() => bin(m)}>
-              ✕
+              <MapView className="mp-thumb" house={m.house} crumbs={m.crumbs} lift={m.lift} />
+              <span className="mp-txt">
+                <b>{m.name}</b>
+                <small>{statLine(m)}</small>
+                <small>
+                  {ago(m.updated)} · PLAYED {m.plays}×{m.from ? ` · FROM ${m.from}` : ""}
+                </small>
+              </span>
             </button>
           </div>
         ))}
       </div>
-      {maps.length === 0 && <p className="tiny">No saved maps yet. The first one you walk is kept on this phone.</p>}
+      {binned && (
+        <div className="mp-toast">
+          <span>
+            Binned <b>{binned.name}</b>
+          </span>
+          <button onClick={undo}>UNDO</button>
+        </div>
+      )}
+      {note && <p className={`mp-note ${note.bad ? "bad" : ""}`}>{note.text}</p>}
+      {maps.length === 0 && <p className="tiny">No saved maps yet. The first one you walk is kept on this phone. Got a map file from another phone? Tap IMPORT.</p>}
+
+      {sel && (
+        <div className="mp-open">
+          <MapView className="mp-big" house={sel.house} crumbs={sel.crumbs} lift={sel.lift} byWalker />
+          <div className="mp-legend">
+            <span>
+              <i className="lg-start" /> START SPOT, ARROW = AIM
+            </span>
+            <span>
+              <i className="lg-lift" /> LIFT
+            </span>
+            <span>
+              <i className="lg-trail" /> WHO WALKED WHERE
+            </span>
+          </div>
+        </div>
+      )}
       <div className="mapedit">
         <label>{plan.mode === "new" ? (plan.id ? "WALK AGAIN AS" : "NAME THE NEW MAP") : "MAP NAME"}</label>
-        <input value={plan.name} maxLength={24} placeholder="SCHOOL HALL" onChange={(e) => edit({ name: e.target.value.toUpperCase() })} />
+        <input value={plan.name} maxLength={24} placeholder="OUR HOUSE" onChange={(e) => edit({ name: e.target.value.toUpperCase() })} />
         <label>START SPOT · WHERE EVERYONE CALIBRATES</label>
-        <input className="spot" value={plan.spot} maxLength={60} placeholder="Blue mat, aiming at the slide" onChange={(e) => edit({ spot: e.target.value })} />
+        <input className="spot" value={plan.spot} maxLength={60} placeholder="Front door mat, aiming at the stairs" onChange={(e) => edit({ spot: e.target.value })} />
       </div>
       {sel && (
         <>
           <p className="tiny">
             Opens straight away, no walking. Calibrate on the <b>same spot</b>, aiming at the <b>same landmark</b> as when it was walked, or
-            things end up in the wrong places.
+            things end up in the wrong rooms.
           </p>
-          <button className="btn rewalk" onClick={() => apply({ mode: "new", id: sel.id, name: sel.name, spot: sel.spot })}>
-            WALK THIS MAP AGAIN <small>REPLACES IT</small>
-          </button>
+          <div className="mp-actions">
+            <button className="btn" onClick={() => apply({ mode: "new", id: sel.id, name: sel.name, spot: sel.spot })}>
+              WALK AGAIN
+            </button>
+            <button className="btn" onClick={() => share(sel)}>
+              SHARE FILE
+            </button>
+            <button className="btn danger" onClick={() => bin(sel)}>
+              BIN IT
+            </button>
+          </div>
         </>
       )}
-      {plan.mode === "new" && plan.id && <p className="tiny">You&apos;ll walk it again and the new walk replaces the saved one when you tap DONE.</p>}
+      {rewalk && (
+        <div className="mp-rewalk">
+          <p className="tiny">
+            You&apos;ll walk <b>{rewalk.name}</b> again. When you tap DONE the new walk replaces its paths
+            {rewalk.house.rooms.length + rewalk.house.doors.length + rewalk.house.tags.length ? "; its rooms, doors and tags stay" : ""}.
+          </p>
+          <button className="btn" onClick={() => apply({ mode: "saved", id: rewalk.id, name: rewalk.name, spot: rewalk.spot })}>
+            ← KEEP THE OLD ONE
+          </button>
+        </div>
+      )}
+      <p className="mp-kb">
+        {maps.length} MAP{maps.length === 1 ? "" : "S"} · {kb} KB OF ~5000 KB
+      </p>
+    </div>
+  );
+}
+
+/** Clients: the map the host picked, drawn, with a button to keep a copy on this phone. */
+function HostMap({ session }: { session: Session }) {
+  const p = session.lobbyMap;
+  const [, bump] = useState(0);
+  if (!p) return null;
+  const mine = getMap(p.id);
+  const kept = !!mine && mine.updated >= p.updated;
+  return (
+    <div className="hostmap">
+      <MapView className="mp-big" house={p.house} crumbs={p.crumbs} lift={p.lift} byWalker />
+      <p className="tiny">
+        MAP · <b>{p.name}</b> · {statLine(p)}
+        {p.spot ? (
+          <>
+            <br />
+            START SPOT: <b>{p.spot}</b>
+          </>
+        ) : null}
+      </p>
+      <button
+        className="btn"
+        disabled={kept}
+        onClick={() => {
+          savePacket(p, "HOST");
+          bump((n) => n + 1);
+        }}
+      >
+        {kept ? "✓ KEPT ON THIS PHONE" : mine ? "UPDATE MY COPY" : "KEEP A COPY ON THIS PHONE"}
+      </button>
     </div>
   );
 }
@@ -442,7 +621,8 @@ export default function Lobby(props: { mode: LobbyMode; name: string; level?: nu
                 </div>
               ))}
             </div>
-            {session.role === "client" && s?.layout === "map" && s.mapName && (
+            {session.role === "client" && s?.layout === "map" && session.lobbyMap && <HostMap session={session} />}
+            {session.role === "client" && s?.layout === "map" && s.mapName && !session.lobbyMap && (
               <p className="tiny">
                 MAP · <b>{s.mapName}</b>
                 {s.mapSpot ? ` · START SPOT: ${s.mapSpot}` : ""}

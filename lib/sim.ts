@@ -9,6 +9,7 @@ import {
 } from "./config";
 import { dist, type Vec } from "./geo";
 import type { ActionKind, Crumb, EventKind, GameEvent, GameState, LobbyPlayer, Player } from "./types";
+import { emptyLayout, type Layout } from "./house";
 import { crumbSpot, edgeSpot, generateFromCrumbs, generateWorld, makeMonsters, nearestZ } from "./world";
 import { resetNav } from "./nav";
 import { LAST_LEVEL, levelOf } from "./levels";
@@ -32,8 +33,11 @@ export function newPlayer(lp: LobbyPlayer): Player {
   };
 }
 
-/** `saved`: a map walked in an earlier game (and its Lift spot); the level opens straight away on it. */
-export function createGame(settings: Settings, lobby: LobbyPlayer[], saved?: Crumb[], lift?: Crumb): GameState {
+/**
+ * `saved`: a map walked in an earlier game (and its Lift spot); the level opens straight away on it.
+ * `house`: its rooms, walls, doors and tags (also kept when the map is walked again).
+ */
+export function createGame(settings: Settings, lobby: LobbyPlayer[], saved?: Crumb[], lift?: Crumb, house?: Layout): GameState {
   const seed = Math.floor(Math.random() * 1e9);
   const st: Settings = { ...settings, space: settings.space ?? "house", level: settings.level ?? 0, mic: settings.mic ?? true };
   st.level = Math.max(0, Math.min(LAST_LEVEL, st.level ?? 0));
@@ -46,6 +50,7 @@ export function createGame(settings: Settings, lobby: LobbyPlayer[], saved?: Cru
     seed, settings: st, t: 0, phase: mapped ? "mapping" : "lights", phaseStart: 0, phaseEnd: 1e9,
     blackouts: 0, coins: 0, tickets: 0, escape: 0, level: st.level, lift: { x: 0, y: 0, z: 0 }, players,
     monsters: [], items: [], rooms: [], booths: [], exit: null, decoys: [], events: [], seq: 0, crumbs: [],
+    house: house ?? emptyLayout(), mapRev: 1, walks: {},
   };
   if (lift) s.lift = { x: lift[0], y: lift[1], z: lift[2] };
   if (!mapped) startLevel(s, st.level, true);
@@ -69,16 +74,26 @@ function spot(s: GameState, avoid: Vec[], rFrac = 1, minR = 0.75) {
 
 export const MAX_CRUMBS = 320;
 
-/** While mapping, drop a crumb wherever anyone walks somewhere new. */
+/** Points kept per player's walk while mapping (one every ~0.35 m: about 2 km). */
+const MAX_WALK = 6000;
+
+/** While mapping, drop a crumb wherever anyone walks somewhere new, and keep everyone's walk as a trail. */
 function recordCrumbs(s: GameState) {
   const gap = s.crumbs.length > MAX_CRUMBS * 0.8 ? 1.4 : 0.9;
+  const walks = (s.walks ??= {});
   for (const p of Object.values(s.players)) {
     if (!p.connected) continue;
+    const w = (walks[p.id] ??= []);
+    const last = w[w.length - 1];
+    if ((!last || Math.hypot(p.x - last[0], p.y - last[1]) >= 0.35) && w.length < MAX_WALK) {
+      w.push([Math.round(p.x * 100) / 100, Math.round(p.y * 100) / 100, Math.round((p.z ?? 0) * 100) / 100, Math.round(s.t * 10) / 10]);
+    }
     let near = Infinity;
     for (const c of s.crumbs) near = Math.min(near, (c[0] - p.x) ** 2 + (c[1] - p.y) ** 2);
     if (near >= gap * gap && s.crumbs.length < MAX_CRUMBS) {
       const r = (v: number) => Math.round(v * 100) / 100;
       s.crumbs.push([r(p.x), r(p.y), r(p.z ?? 0)]);
+      s.mapRev = (s.mapRev ?? 0) + 1;
     }
   }
 }

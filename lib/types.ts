@@ -1,5 +1,7 @@
 import type { MoveMode, Settings } from "./config";
 import type { LatLon } from "./geo";
+import type { Layout, TrailPt } from "./house";
+import type { MapPacket } from "./maps";
 
 /** "piece" (Level 0) and "crystal" (Level 1) count as golden tickets too. */
 export type ItemKind = "coin" | "bigcoin" | "battery" | "ticket" | "piece" | "crystal";
@@ -173,6 +175,12 @@ export interface GameState {
   booths: Booth[];
   exit: { x: number; y: number; z?: number } | null;
   crumbs: Crumb[];
+  /** what the house is made of (rooms, walls, doors, tagged spots): sent with the crumbs */
+  house?: Layout;
+  /** bumped whenever crumbs or house change, so clients know to take the new copy */
+  mapRev?: number;
+  /** host only, never sent: each player's walk while mapping (becomes the map's trails) */
+  walks?: Record<string, TrailPt[]>;
   decoys: Decoy[];
   events: GameEvent[];
   seq: number;
@@ -195,7 +203,9 @@ export type HostMsg =
   | { type: "lobby"; players: LobbyPlayer[]; settings: Settings }
   | { type: "start"; origin: LatLon | null; move: MoveMode; state: GameState }
   /** crumbs are left out of most snapshots once mapping is over (the client keeps its copy) */
-  | { type: "snap"; state: Omit<GameState, "crumbs"> & { crumbs?: GameState["crumbs"] } }
+  | { type: "snap"; state: Omit<GameState, "crumbs" | "house" | "walks"> & { crumbs?: GameState["crumbs"]; house?: Layout } }
+  /** in the lobby: the saved map the host picked, so the other phones can see it and keep a copy */
+  | { type: "map"; map: MapPacket | null }
   | { type: "kick"; reason: string };
 
 export type ActionKind = "unlock" | "booth" | "popper" | "revive" | "finishmap" | "setlift" | "pay";

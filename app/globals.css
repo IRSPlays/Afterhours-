@@ -1218,3 +1218,27 @@ html.lean .cam-scratch { animation: none; }
   .fl-info { min-height: 0; padding: 6px 8px; }
   .fl-then { display: none; }
 }
+
+/* ---- map picker v2 (lobby) ---- */
+.mp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mp-import { font-family: var(--display); font-size: 17px; letter-spacing: 0.05em; padding: 4px 10px; border: 2px solid #2a1d10; background: rgba(255,250,230,0.5); color: #2a1d10; cursor: pointer; rotate: 1deg; }
+.maprow .pick { display: flex; align-items: center; gap: 10px; padding: 8px 10px; }
+.mp-thumb { flex: none; width: 62px; height: 62px; background: rgba(255,250,230,0.7); border: 1.5px solid rgba(42,29,16,0.6); display: block; }
+.mp-txt { display: grid; min-width: 0; gap: 1px; }
+.mp-txt small { line-height: 1.25; }
+.mp-open { margin-top: 8px; display: grid; gap: 4px; }
+.mp-big { width: 100%; height: 210px; display: block; background: #fbf3dc; border: 2px solid #2a1d10; box-shadow: 2px 3px 0 rgba(0,0,0,0.25); rotate: -0.5deg; }
+.mp-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-family: var(--type); font-size: 10px; color: #5a4330; }
+.mp-legend i { display: inline-block; width: 10px; height: 10px; vertical-align: -1px; margin-right: 3px; }
+.lg-start { border: 2px solid #a3200e; border-radius: 50%; }
+.lg-lift { background: #3a3f44; border-top: 2px solid #ffcc33; }
+.lg-trail { background: linear-gradient(90deg, #a3200e 50%, #1f5fa8 50%); height: 4px !important; vertical-align: 2px !important; }
+.mp-actions { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+.panel .mp-actions .btn, .panel .mp-rewalk .btn, .panel .hostmap .btn { font-size: 18px; padding: 8px 6px; min-height: 0; }
+.mp-toast { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; padding: 6px 6px 6px 10px; background: #2a1d10; color: #f5e6c4; font-family: var(--type); font-size: 13px; animation: screenIn 0.25s ease-out; }
+.mp-toast button { font-family: var(--display); font-size: 18px; letter-spacing: 0.06em; padding: 4px 12px; background: #ffcc33; color: #2a1d10; border: 0; cursor: pointer; }
+.mp-note { font-family: var(--type); font-size: 12px; margin: 6px 0 0; padding: 6px 8px; border-left: 3px solid #2f7d32; background: rgba(47,125,50,0.10); color: #2a1d10; }
+.mp-note.bad { border-color: #a3200e; background: rgba(163,32,14,0.10); }
+.mp-rewalk { display: grid; gap: 4px; }
+.mp-kb { font-family: var(--type); font-size: 10px; color: #7a6350; text-align: right; margin: 4px 0 0; }
+.hostmap { display: grid; gap: 6px; margin-top: 8px; }

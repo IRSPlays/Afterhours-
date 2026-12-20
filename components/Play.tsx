@@ -542,7 +542,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           break;
         case "mapdone":
           sound.unlock();
-          showCard({ kind: "lights", tag: `${e.n} SPOTS MAPPED`, title: "PARK OPEN", sub: `${session.savedMap ? `Saved on this phone as ${session.state?.settings.mapName ?? "a map"}. ` : session.savedMap === false ? "Couldn't save this map (phone storage full). " : ""}Coins are on the paths you walked. Collect what you can while the lights are on.`, dur: 3.6 });
+          showCard({ kind: "lights", tag: `${e.n} SPOTS MAPPED`, title: "HOUSE MAPPED", sub: `${session.savedMap ? `Saved on this phone as ${session.state?.settings.mapName ?? "a map"}: next time it opens straight away. ` : session.savedMap === false ? "Couldn't save this map (phone storage full: bin an old map in the lobby). " : ""}Everything on this level is on the paths you walked. Find the tickets, then back to the Lift.`, dur: 4.2 });
           break;
         case "exitopen":
           sound.win();

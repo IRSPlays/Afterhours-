@@ -49,10 +49,14 @@ The camera, GPS and compass only work over **HTTPS**, so deploy it before playin
      Coins, rooms, booths and the Party Guests' routes are then placed **only on spots someone walked**,
      Nothing spawns inside a table or a ball pit.
    - **Saved maps**: every walked map is kept on the host's phone under the name you give it, with a note on the start spot
-     ("blue mat, aiming at the slide"). Under **WHICH MAP** the host picks a saved map, which opens the park straight away with
-     no walking, or taps **+ WALK A NEW MAP**. Maps can be renamed, walked again (the new walk replaces the old one) or
-     deleted with ✕. A saved map only lines up if everyone calibrates on the same spot, aiming at the same landmark, as
-     when it was walked. Clients see the map name and start spot in the lobby and on the calibration screen.
+     ("front door mat, aiming at the stairs"). Each map keeps everyone's walk as trails (who walked where), and later its
+     rooms, doors and tags. Under **WHICH MAP** each saved map shows a drawing (trails, start spot with its aim arrow, the
+     Lift), how far was walked, the rough floor area and size, when it was last played and how often. Tap one to open it
+     big, rename it, **WALK AGAIN** (the new walk replaces the paths, rooms/doors/tags stay), **SHARE FILE** (the share sheet
+     on phones, a download on computers) or **BIN IT** (with UNDO). **⇩ IMPORT** reads a map file from another phone. Old
+     maps from before are upgraded automatically. The other phones in the lobby see the host's picked map drawn, with
+     **KEEP A COPY ON THIS PHONE**. A saved map only lines up if everyone calibrates on the same spot, aiming at the same
+     landmark, as when it was walked.
    - **Monster pathfinding**: on a walked map, every walked spot is a node, and spots up to 2 m apart are linked
      (gaps in the trail up to 4 m are bridged so no area is stranded). Monsters plan the shortest route with A*, re-plan about
      once a second or when you move, and cut corners only where the straight line stays on walked ground. So they come around
