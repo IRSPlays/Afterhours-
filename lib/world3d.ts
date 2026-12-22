@@ -9,7 +9,6 @@
 // to a second at the jumpscare and when the flashlight came on. Every shader is built while the game
 // loads instead (warmUp).
 import * as THREE from "three";
-import { paintLift } from "./render";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { GRAB_TIME, LIGHT_CONE, POP_TIME, scaleOf } from "./config";
 import type { CamBasis } from "./camera";
@@ -258,7 +257,7 @@ export class World3D {
   private objs = new Map<string, { o: THREE.Object3D; used: boolean; kind: string }>();
   private coins: THREE.InstancedMesh;
   private coinShadows: THREE.InstancedMesh;
-  private poopers = new Map<string, { p: Creature; seen: number; px: number; py: number }>();
+  private poopers = new Map<string, { p: Creature; seen: number; px: number; py: number; held?: boolean }>();
   /** ghosts: a see-through sheet each (their own material, so each can fade by itself) */
   private ghosts = new Map<string, { g: THREE.Group; mat: THREE.MeshBasicMaterial; eyes: THREE.MeshBasicMaterial }>();
   private depthTex: THREE.DataTexture | null = null;
@@ -446,7 +445,7 @@ export class World3D {
     const warm = new THREE.Group();
     const p = new Pooper("#ff4fa3", 1, this.low);
     const lamps = new Headlights(2), stand = new ModelCreature("bacteria", 3);
-    warm.add(p.root, this.makeBattery(), this.makeTicket(), this.makeDoor(), this.makeBooth(), this.makeLift(), this.makePopper(), this.makePiece(), this.makeCrystal(), this.makeMachine(), lamps.root, stand.root);
+    warm.add(p.root, this.makeBattery(), this.makeTicket(), this.makeDoor(), this.makeBooth(), this.makePopper(), this.makePiece(), this.makeCrystal(), this.makeMachine(), this.makeWater(), this.makeAir(), this.makeBarricade(), lamps.root, stand.root);
     // the monster models load in the background: build each one's shaders out of sight as soon as it's here
     const kindsOf: Record<string, ModelKind[]> = { bacteria: ["bacteria"], crawler: ["crawler"], runner: ["runner"], partygoer: ["guest", "clown"] };
     for (const file of ALL_MODEL_FILES)
@@ -668,25 +667,6 @@ export class World3D {
     return g;
   }
 
-  /**
-   * The Lift: flat, a card that always turns to face you (lib/render.ts paintLift draws it: frame, floor
-   * number, lamp, doors, the lit car inside). It's the middle of the map, where every level starts and ends.
-   */
-  private makeLift() {
-    const g = new THREE.Group();
-    const card = new THREE.Mesh(this.g("liftCard", () => new THREE.PlaneGeometry(2.0, 2.78).translate(0, 1.39, 0)), this.liftMat(0, false, true));
-    card.name = "card";
-    g.add(card, this.blob(2.4, 0.5));
-    return g;
-  }
-
-  /** The Lift's picture for one state (level, can go up, doors open), drawn once and kept. */
-  private liftMat(level: number, exit: boolean, open: boolean) {
-    return (this.mat[`lift${level}${exit ? "x" : ""}${open ? "o" : ""}`] ??= new THREE.MeshBasicMaterial({
-      map: tex(256, 356, (c, w, h) => paintLift(c, w, h, { level, exit, open })), transparent: true, alphaTest: 0.5,
-    }));
-  }
-
   /** Level 0: half of a torn golden ticket hanging in the air. */
   private makePiece() {
     const g = new THREE.Group();
@@ -741,6 +721,56 @@ export class World3D {
     const tray = new THREE.Mesh(this.g("machineTray", () => new THREE.BoxGeometry(0.26, 0.1, 0.06)), this.mat.metal);
     tray.position.set(0, 0.55, 0.22);
     g.add(slot, tray, this.blob(0.9, 0.6));
+    return g;
+  }
+
+  /** Level 0: a bottle of almond water, glowing a little so you can find it. */
+  private makeWater() {
+    const g = new THREE.Group();
+    const spin = new THREE.Group();
+    spin.name = "spin";
+    const glass = (this.mat.water ??= new THREE.MeshBasicMaterial({ color: "#cfeaf5", transparent: true, opacity: 0.8 }));
+    spin.add(new THREE.Mesh(this.g("waterBody", () => new THREE.CylinderGeometry(0.075, 0.08, 0.26, 14)), glass));
+    const neck = new THREE.Mesh(this.g("waterNeck", () => new THREE.CylinderGeometry(0.03, 0.06, 0.08, 12)), glass);
+    neck.position.y = 0.17;
+    const cap = new THREE.Mesh(this.g("waterCap", () => new THREE.CylinderGeometry(0.034, 0.034, 0.035, 12)), this.mat.frame);
+    cap.position.y = 0.225;
+    const label = new THREE.Mesh(this.g("waterLabel", () => new THREE.CylinderGeometry(0.079, 0.081, 0.12, 14, 1, true)), (this.mat.waterLabel ??= new THREE.MeshBasicMaterial({ map: signTex("ALMOND", "#f3ead0", "#8a4a1c", 256, 128) })));
+    spin.add(neck, cap, label);
+    g.add(spin, this.blob(0.4, 0.5));
+    return g;
+  }
+
+  /** Level 1: an air pocket: a column of slow blue bubbles. */
+  private makeAir() {
+    const g = new THREE.Group();
+    const col = new THREE.Mesh(this.g("airCol", () => new THREE.CylinderGeometry(0.55, 0.75, 2.4, 20, 1, true).translate(0, 1.2, 0)), (this.mat.airCol ??= new THREE.MeshBasicMaterial({ color: "#2f8fff", transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })));
+    g.add(col);
+    const bub = (this.mat.airBub ??= new THREE.MeshBasicMaterial({ color: "#9fd4ff", transparent: true, opacity: 0.6, depthWrite: false }));
+    for (let i = 0; i < 9; i++) {
+      const b = new THREE.Mesh(this.g("airBub", () => new THREE.SphereGeometry(0.05, 8, 6)), bub);
+      b.name = "bub";
+      b.scale.setScalar(0.6 + (i % 3) * 0.5);
+      g.add(b);
+    }
+    return g;
+  }
+
+  /** Level 4: planks and a chair jammed across the way. */
+  private makeBarricade() {
+    const g = new THREE.Group();
+    for (let i = 0; i < 4; i++) {
+      const p = new THREE.Mesh(this.g("plank", () => new THREE.BoxGeometry(1.5, 0.17, 0.05)), this.mat.wood);
+      p.position.set((i % 2 ? 1 : -1) * 0.05, 0.3 + i * 0.36, (i % 2) * 0.06);
+      p.rotation.z = [0.12, -0.2, 0.08, -0.1][i];
+      g.add(p);
+    }
+    for (const x of [-0.5, 0.5]) {
+      const p = new THREE.Mesh(this.g("plankV", () => new THREE.BoxGeometry(0.12, 1.6, 0.06)), this.mat.wood);
+      p.position.set(x, 0.8, -0.06);
+      g.add(p);
+    }
+    g.add(this.blob(1.8, 0.7));
     return g;
   }
 
@@ -851,6 +881,13 @@ export class World3D {
         // it hangs in the air and shivers with the hum
         card.rotation.y = t * 0.6 + Math.sin(t * 31) * 0.05;
         card.position.y = 0.9 + Math.sin(t * 1.3) * 0.05;
+      } else if (it.kind === "water") {
+        if (d > 30) continue;
+        const g = this.slot(it.id, "water", () => this.makeWater());
+        g.position.set(x, it.z ?? 0, z);
+        const c = g.getObjectByName("spin")!;
+        c.rotation.y = t * 0.8;
+        c.position.y = 0.55 + Math.sin(t * 1.4) * 0.04;
       } else if (it.kind === "crystal") {
         // a crystal only glows while your flashlight is off
         if (d > 30 || F.flashOn) continue;
@@ -883,6 +920,18 @@ export class World3D {
     for (const bo of s.booths) {
       const x = bo.x - mx, z = my - bo.y;
       if (Math.hypot(x, z) > 90) continue;
+      if (bo.kind === "air") {
+        const g = this.slot(bo.id, "air", () => this.makeAir());
+        g.position.set(x, bo.z ?? 0, z);
+        let i = 0;
+        for (const c of g.children)
+          if (c.name === "bub") {
+            const k = (t * 0.22 + i * 0.137) % 1;
+            c.position.set(Math.sin(i * 2.4 + t * 0.6) * 0.35, k * 2.3, Math.cos(i * 1.7 + t * 0.5) * 0.35);
+            i++;
+          }
+        continue;
+      }
       if (bo.kind === "pay") {
         const g = this.slot(bo.id, "machine", () => this.makeMachine());
         g.position.set(x, bo.z ?? 0, z);
@@ -898,25 +947,22 @@ export class World3D {
         if (c.name === "bal") c.position.x += Math.sin(t * 0.8 + i) * 0.0008;
       });
     }
-    // the Lift: always there, the middle of the map (home). Its doors always stand open: you can get back
-    // in any time to hide (it's a safe room); the lamp goes green once it can take you up.
-    if (s.lift && s.phase !== "mapping") {
-      const L = s.lift;
-      const x = L.x - mx, z = my - L.y;
-      const g = this.slot("lift", "lift", () => this.makeLift());
-      g.position.set(x, L.z ?? 0, z);
-      // flat, always turned to face you
-      const e = this.cam.matrixWorld.elements;
-      g.rotation.y = Math.atan2(e[12] - x, e[14] - z);
-      const card = g.getObjectByName("card") as THREE.Mesh;
-      card.material = this.liftMat(s.level, !!s.exit, s.phase !== "lift");
-    }
     s.decoys.forEach((dc, i) => {
       const x = dc.x - mx, z = my - dc.y;
       const g = this.slot(`decoy${i}`, "popper", () => this.makePopper());
       g.position.set(x, 0, z);
       g.rotation.y = i * 1.7;
     });
+
+    for (const b of s.barriers ?? []) {
+      const x = b.x - mx, z = my - b.y;
+      const g = this.slot(b.id, "barricade", () => this.makeBarricade());
+      g.position.set(x, b.z ?? 0, z);
+      this.faceToward(g, x, z, 0, 0);
+      // it shudders while something is coming through
+      const hit = s.monsters.some((m) => m.state === "stuck" && Math.hypot(m.x - b.x, m.y - b.y) < 1.3);
+      g.rotation.z = hit ? Math.sin(t * 34) * 0.05 : 0;
+    }
 
     // ---- Party Poopers: only in the dark
     const seen = this.ids;
@@ -956,12 +1002,15 @@ export class World3D {
         root.position.set(x, at.z ?? 0, z);
         const toCam = Math.atan2(-x, -z);
         const hunting = mo.state === "hunt";
-        const faceMe = hunting || mo.state === "lit" || mo.grab > 0;
+        const faceMe = hunting || mo.state === "lit" || mo.state === "sniff" || mo.grab > 0;
         const walkYaw = Math.PI - (mo.facing * Math.PI) / 180;
         const want = faceMe ? toCam : walkYaw;
         let dy = want - root.rotation.y;
         dy = Math.atan2(Math.sin(dy), Math.cos(dy));
         root.rotation.y += dy * Math.min(1, dt * (faceMe ? 6 : 2.5));
+        // on camera: it doesn't so much as sway (it stays exactly in the pose you caught it in)
+        if (mo.watched && e.held) continue;
+        e.held = !!mo.watched;
         let look = toCam - root.rotation.y;
         look = Math.atan2(Math.sin(look), Math.cos(look));
         e.p.pose({
@@ -971,7 +1020,7 @@ export class World3D {
           lit: Math.min(1, mo.lit / POP_TIME),
           grab: Math.min(1, mo.grab / GRAB_TIME),
           look,
-          notice: hunting || d < 9 ? 1 : d < 16 ? 0.5 : 0,
+          notice: hunting || mo.state === "sniff" ? 1 : d < 9 && mo.kind !== "headlights" ? 1 : d < 16 && mo.kind !== "headlights" ? 0.5 : 0,
           state: mo.state,
         });
       }
@@ -1057,9 +1106,10 @@ export class World3D {
           for (const i of s.items) live.add(i.id);
           for (const r of s.rooms) live.add(r.id);
           for (const x of s.booths) live.add(x.id);
+          for (const x of s.barriers ?? []) live.add(x.id);
         }
         // gone from the game: take it out (its shapes and materials are shared, so nothing to free)
-        if (!live.has(id) && id !== "lift" && !id.startsWith("decoy")) {
+        if (!live.has(id) && !id.startsWith("decoy")) {
           e.o.removeFromParent();
           this.objs.delete(id);
         }

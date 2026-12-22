@@ -29,6 +29,16 @@ export interface LevelDef {
   /** the popper's name on this level */
   lure: string;
   intro: { tag: string; title: string; sub: string };
+  /** the three things to know, shown while the lights are still on: a sign and a short line */
+  rules: [string, string][];
+  /** what a monster here is called in the hints */
+  foe: string;
+  /** hiding rooms you unlock with coins (Level 0 has none: you hold still instead) */
+  hides: boolean;
+  /** this level's own gauge on the HUD */
+  gauge: string;
+  /** the level's gadget button, if it has one */
+  gadget?: { a: "ping" | "barricade"; label: string; cool: number };
   /** said while the level plays */
   pa: string;
   /** the scrawl on the wall in the dark */
@@ -71,12 +81,16 @@ export const LEVELS: LevelDef[] = [
     intro: {
       tag: "LEVEL 0",
       title: "THE YELLOW ROOMS",
-      sub: "You slipped through the wall. The lights hum. Somewhere a golden ticket was torn into pieces. Follow the buzz to find them. Walk slowly: the Bacteria feels movement.",
+      sub: "You slipped through the wall. The lights hum. Somewhere a golden ticket was torn into pieces.",
     },
+    rules: [["◉", "FOLLOW THE HUM. It gets louder near a ticket piece. Nothing shows on the tracker."], ["✋", "FREEZE when it's close. It only feels movement: hold the phone dead still and it walks away."], ["◍", "ALMOND WATER keeps you sane. Lose your mind and the device starts lying to you."]],
+    foe: "BACTERIA",
+    hides: false,
+    gauge: "SANITY",
     pa: "…bzzzzzzzzzzzzzzzzzz…",
-    scrawl: "dont run",
+    scrawl: "dont move",
     theme: { tint: "#c9b14a", tintA: 0.32, sky: "#b8a24a", ground: "#5b4b1c", fog: "#8a7a30", glow: "#ffe27a", css: "lvl0" },
-    gui: { device: "M.E.G. FIELD UNIT", owner: "AGENT", rows: ["CASH", "PIECES", "HEALTH", "TORCH"], light: "TORCH", lightOn: "TORCH ON", screen: "214,232,92", burn: "LVL 0", note: "walk SLOW.\nfollow the hum", noteDark: "DON'T MOVE\nif it's close" },
+    gui: { device: "M.E.G. FIELD UNIT", owner: "AGENT", rows: ["CASH", "PIECES", "LIVES", "TORCH"], light: "TORCH", lightOn: "TORCH ON", screen: "214,232,92", burn: "LVL 0", note: "follow the\nHUM", noteDark: "FREEZE\nif it's close" },
   },
   {
     n: 1,
@@ -90,12 +104,17 @@ export const LEVELS: LevelDef[] = [
     intro: {
       tag: "LEVEL 1",
       title: "THE CAVES",
-      sub: "Water drips somewhere above you. The ticket crystals only glow in the dark: turn your flashlight OFF to see them. Keep moving and keep quiet. The Crawlers on the ceiling can hear you.",
+      sub: "Water drips somewhere above you. Something up there is listening.",
     },
+    rules: [["◌", "LAMP OFF to see crystals glow. Carry them to the Lift one at a time."], ["🤫", "THEY ARE BLIND. They hear your voice and your feet. Step slowly. Move when the cave roars."], ["≋", "WATCH YOUR AIR. The Lift and the blue air pockets fill it up. Sonar shows everything, and everything hears it."]],
+    foe: "CRAWLER",
+    hides: false,
+    gauge: "AIR",
+    gadget: { a: "ping", label: "SONAR", cool: 9 },
     pa: "…drip… …drip…",
     scrawl: "they hear you",
     theme: { tint: "#1b4a52", tintA: 0.45, sky: "#2a5560", ground: "#0b1a1c", fog: "#0c2226", glow: "#6affe0", css: "lvl1" },
-    gui: { device: "DEEPCAVE SONAR", owner: "DIVER", rows: ["COINS", "CRYSTAL", "AIR", "LAMP"], light: "LAMP", lightOn: "LAMP ON", screen: "80,255,220", burn: "SONAR", note: "lamp OFF\n= crystals", noteDark: "SHHH.\nit's above you" },
+    gui: { device: "DEEPCAVE SONAR", owner: "DIVER", rows: ["COINS", "CRYSTAL", "LIVES", "LAMP"], light: "LAMP", lightOn: "LAMP ON", screen: "80,255,220", burn: "SONAR", note: "lamp OFF\n= crystals", noteDark: "SHHH.\nit's above you" },
   },
   {
     n: 2,
@@ -109,12 +128,16 @@ export const LEVELS: LevelDef[] = [
     intro: {
       tag: "LEVEL 2",
       title: "THE CAR PARK",
-      sub: "Concrete and orange light. Collect coins and feed the pay machines for tickets. The Headlights hunt toward light: your flashlight calls them. Set off a car alarm to send them away.",
+      sub: "Concrete and orange light. The last ticket holders never found their cars.",
     },
+    rules: [["◎", "5 COINS buy a ticket at a pay machine. Then walk it back to the Lift."], ["◁", "STAY OUT OF THE BEAMS. They drive the same loops, over and over. Learn them."], ["▮", "THE BARRIER at the Lift opens and shuts. With a ticket in your hand, you wait out in the open."]],
+    foe: "HEADLIGHTS",
+    hides: true,
+    gauge: "SPOTTED",
     pa: "PLEASE PAY BEFORE RETURNING TO YOUR VEHICLE",
     scrawl: "lights off",
     theme: { tint: "#c26a1c", tintA: 0.3, sky: "#a0571a", ground: "#2a1a0a", fog: "#3a2410", glow: "#ffb347", css: "lvl2" },
-    gui: { device: "PARK·N·PAY ATTENDANT", owner: "BAY", rows: ["COINS", "PAID", "PERMIT", "TORCH"], light: "TORCH", lightOn: "TORCH ON", screen: "255,150,40", burn: "P2", note: "feed the\nmachines", noteDark: "light OFF.\nthey come\nto light" },
+    gui: { device: "PARK·N·PAY ATTENDANT", owner: "BAY", rows: ["COINS", "PAID", "LIVES", "TORCH"], light: "TORCH", lightOn: "TORCH ON", screen: "255,150,40", burn: "P2", note: "feed the\nmachines", noteDark: "light OFF.\nstay out of\nthe beams" },
   },
   {
     n: 3,
@@ -128,12 +151,16 @@ export const LEVELS: LevelDef[] = [
     intro: {
       tag: "LEVEL 3",
       title: "PLAY FUN =)",
-      sub: "Balloons. Music. Nobody here is a guest any more. Collect coins while the lights are on. Golden tickets only appear in the blackouts. Shine your flashlight on the guests to pop them.",
+      sub: "Balloons. Music. Nobody here is a guest any more.",
     },
+    rules: [["👁", "KEEP THEM ON CAMERA. Guests only move when nobody is looking. You can't watch them all."], ["★", "TICKETS: win them at the booths while the lights are on, or find them in the dark."], ["♪", "WHEN THE MUSIC STOPS, DON'T MOVE."]],
+    foe: "GUEST",
+    hides: true,
+    gauge: "WATCHED",
     pa: "ATTENTION GUESTS. THE PARTY IS STARTING =)",
-    scrawl: "it's not a party",
+    scrawl: "don't blink",
     theme: { tint: "#3a1450", tintA: 0.2, sky: "#4a5a80", ground: "#2a1a30", fog: "#1a0a24", glow: "#ff4fa3", css: "lvl3" },
-    gui: { device: "FUNT█ME STAFF PAG", owner: "#7", rows: ["TOKENS", "TICKETS", "WRIST", "LIGHT"], light: "LIGHT", lightOn: "LIGHT ON", screen: "255,181,71", burn: "PAGE 07", note: "it only moves\nin the dark", noteDark: "DON'T LOOK AT IT" },
+    gui: { device: "FUNT█ME STAFF PAG", owner: "#7", rows: ["TOKENS", "TICKETS", "LIVES", "LIGHT"], light: "LIGHT", lightOn: "LIGHT ON", screen: "255,181,71", burn: "PAGE 07", note: "it only moves\nin the dark", noteDark: "KEEP LOOKING\nAT THEM" },
   },
   {
     n: 4,
@@ -147,12 +174,17 @@ export const LEVELS: LevelDef[] = [
     intro: {
       tag: "LEVEL 4",
       title: "RUN FOR YOUR LIFE",
-      sub: "Something is already coming. Tickets appear one at a time: get each one before its timer runs out. Your flashlight only slows the Runner down. Move fast, but DON'T actually run indoors.",
+      sub: "Something is already coming. Walk fast. Don't actually run.",
     },
+    rules: [["➤", "FOLLOW THE ARROW to each ticket before it runs out."], ["⊘", "DON'T LOOK AT IT. More than a second on your camera and it goes mad."], ["▤", "BARRICADE behind you. Your light slows it down, but then you're looking."]],
+    foe: "RUNNER",
+    hides: false,
+    gauge: "DON'T LOOK",
+    gadget: { a: "barricade", label: "BARRICADE", cool: 22 },
     pa: "!!!!!!!!!!!!!!!!!!!!!!!!!",
     scrawl: "RUN",
     theme: { tint: "#7a0a0a", tintA: 0.35, sky: "#802020", ground: "#200606", fog: "#300808", glow: "#ff3a3a", css: "lvl4" },
-    gui: { device: "EMERGENCY BEACON", owner: "SURVIVOR", rows: ["COINS", "TICKET", "LIVES", "LIGHT"], light: "SLOW IT", lightOn: "LIGHT ON", screen: "255,60,50", burn: "SOS", note: "GO GO GO", noteDark: "RUN.\n(walk fast)" },
+    gui: { device: "EMERGENCY BEACON", owner: "SURVIVOR", rows: ["COINS", "TICKET", "LIVES", "LIGHT"], light: "SLOW IT", lightOn: "LIGHT ON", screen: "255,60,50", burn: "SOS", note: "GO GO GO", noteDark: "DON'T LOOK\nAT IT" },
   },
 ];
 
@@ -165,31 +197,32 @@ export interface MonsterProps {
   popTime: number;
   /** the flashlight slows it to this fraction of its speed instead (runner) */
   lightSlow: number;
-  /** light draws it in from much farther (headlights) */
-  lightLure: number;
   /** speeds, m/s at full size (scaled for small maps) */
   hunt: number;
   roam: number;
   /** goes straight through walls (ghost) */
   phase: boolean;
-  /** it only notices movement: a player standing still is almost invisible to it */
-  motion: boolean;
-  /** hears real voices through the players' microphones */
+  /** how well it hears (voices through the microphones, footsteps) */
   ears: number;
+  /** it can't see at all: it only finds you by sound (crawler) */
+  blind: boolean;
+  /** it only moves while nobody has it on camera (party guests) */
+  shy: boolean;
   /** it never stops hunting (runner) */
   relentless: boolean;
 }
 
-const base: MonsterProps = { popTime: 2.4, lightSlow: 1, lightLure: 1, hunt: 0.8, roam: 0.5, phase: false, motion: false, ears: 1, relentless: false };
+const base: MonsterProps = { popTime: 3, lightSlow: 1, hunt: 0.8, roam: 0.5, phase: false, ears: 1, blind: false, shy: false, relentless: false };
 
 export const MONSTER_PROPS: Record<MonsterKind, MonsterProps> = {
-  guest: base,
-  clown: { ...base, hunt: 1.08, roam: 0.6 },
-  ghost: { ...base, phase: true },
-  bacteria: { ...base, popTime: 3.6, hunt: 0.95, roam: 0.45, motion: true, ears: 0.6 },
-  crawler: { ...base, popTime: 2.0, hunt: 0.9, roam: 0.35, ears: 2.2 },
-  headlights: { ...base, popTime: 0, lightLure: 3, hunt: 0.85, roam: 0.5, ears: 0.8 },
-  runner: { ...base, popTime: 0, lightSlow: 0.35, hunt: 0.95, roam: 0.95, relentless: true, ears: 1 },
+  guest: { ...base, hunt: 1.4, roam: 0.7, shy: true },
+  clown: { ...base, hunt: 1.6, roam: 0.8, shy: true },
+  // the ghost doesn't care if you're looking, but it's slow and the light finishes it quickly
+  ghost: { ...base, popTime: 1.6, hunt: 0.7, phase: true },
+  bacteria: { ...base, popTime: 0, hunt: 1.25, roam: 0.6, ears: 0.6 },
+  crawler: { ...base, popTime: 2.6, hunt: 1.65, roam: 0.4, ears: 2.2, blind: true },
+  headlights: { ...base, popTime: 0, hunt: 1.95, roam: 1.2, ears: 0.8 },
+  runner: { ...base, popTime: 0, lightSlow: 0.35, hunt: 0.95, roam: 0.95, relentless: true },
 };
 
 /** Display names per kind (the game finds a monster by its name). */

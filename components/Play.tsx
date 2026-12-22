@@ -10,11 +10,13 @@ import { basisProjector, gyroBasis, headingBasis } from "@/lib/camera";
 import type { World3D } from "@/lib/world3d";
 import { LENS_HALF, type Sensors } from "@/lib/sensors";
 import type { Session } from "@/lib/session";
-import { availableAction, LIFT_ROOM, LIFT_TIME, MAX_CRUMBS, MIN_CRUMBS, startLevel } from "@/lib/sim";
+import { availableAction, barrier, GAME_WIN, goalOf, LIFT_ROOM, LIFT_TIME, MAX_CRUMBS, MIN_CRUMBS, startLevel } from "@/lib/sim";
+import { SNIFF_TIME, STILL } from "@/lib/ai";
 import { levelOf, LEVELS } from "@/lib/levels";
 import { mic, micLevel, startMic, stopMic } from "@/lib/mic";
-import type { GameEvent, GameState, MonsterKind, Phase } from "@/lib/types";
+import type { GameEvent, GameState, MonsterKind, Phase, Player } from "@/lib/types";
 import { enableSensors } from "./Lobby";
+import { BoothGame, EndCard, Gadget, Gauges, GoalNote, LevelBrief, LiftTag, type LiftInfo, Prompt, type GaugeInfo, type Goal, type PromptInfo } from "./GameHud";
 import { XRTracker, xrSupported } from "@/lib/xr";
 import { occlusion } from "@/lib/occlusion";
 import { camDepth } from "@/lib/camdepth";
@@ -85,8 +87,70 @@ interface Hud {
   /** the level being played, and seconds left in the Lift ride */
   level: number;
   liftLeft: number;
-  /** Level 4: seconds until the ticket runs off */
-  due: number | null;
+  /** the next thing to do, this level's gauge, the one thing to do this second, and what's in your hands */
+  goal: Goal | null;
+  gauge: GaugeInfo | null;
+  prompt: PromptInfo | null;
+  carry: string | null;
+  lift: LiftInfo | null;
+  cool: number;
+  /** how this level went, shown on the Lift ride */
+  sum: string;
+}
+
+const JOY_MOTION = 0.9; // m/s that counts as "moving" when there's no motion sensor (same as the host's)
+
+/** This level's own gauge (lib/levels.ts gauge). */
+function gaugeOf(s: GameState, me: Player, noise: number): GaugeInfo | null {
+  if (s.phase !== "dark" || me.down) return null;
+  const L = levelOf(s.level);
+  switch (L.rule) {
+    case "pieces":
+      return { label: L.gauge, k: (me.gauge ?? 100) / 100, good: true };
+    case "crystals":
+      return { label: L.gauge, k: (me.gauge ?? 100) / 100, good: true, noise: Math.max(noise, me.loud ?? 0) };
+    case "machines": {
+      const B = barrier(s);
+      return {
+        label: L.gauge, k: me.expose ?? 0, good: false,
+        ...(me.carry && !s.exit ? { line: `BARRIER ${B.open ? "OPEN" : "SHUT"} · ${Math.ceil(B.left)}s`, lineHot: B.open } : {}),
+      };
+    }
+    case "party": {
+      const near = s.monsters.filter((m) => m.state !== "away" && m.state !== "popped" && dist(m, me) < 9);
+      if (!near.length) return null;
+      const held = near.filter((m) => m.watched).length;
+      return { label: L.gauge, k: held / near.length, good: true, line: `${held} FROZEN · ${near.length - held} MOVING` };
+    }
+    case "relay":
+      return {
+        label: L.gauge, k: me.gaze ?? 0, good: false,
+        ...(s.due !== undefined && !s.exit ? { line: `TICKET RUNS OUT IN ${Math.max(0, Math.ceil(s.due - s.t))}s` } : {}),
+      };
+  }
+}
+
+/** The one thing to do this second, if there is one. */
+function promptOf(s: GameState, me: Player, moving: number): PromptInfo | null {
+  // (safe in the Lift or a hiding room, none of it applies to you)
+  if (s.phase !== "dark" || me.down || (me.room !== null && !me.roomKicked)) return null;
+  const L = levelOf(s.level);
+  const left = s.ev ? s.ev.until - s.t : 0;
+  if (L.rule === "pieces") {
+    const m = s.monsters.find((x) => x.target === me.id && (x.state === "sniff" || (x.state === "hunt" && dist(x, me) < 4.5)));
+    if (m?.state === "sniff") return { title: "HOLD STILL", sub: moving > STILL ? "It feels that. Stop." : "It's smelling the air next to you.", tone: "bad", left: clamp((m.timer ?? 0) / SNIFF_TIME, 0, 1), bad: moving };
+    if (m) return { title: "FREEZE", sub: "Stop walking. Don't move the phone.", tone: "bad" };
+  } else if (L.rule === "crystals") {
+    if (s.ev?.kind === "roar") return { title: "MOVE NOW", sub: "The cave is roaring. They can't hear you.", tone: "good", left: clamp(left / 10, 0, 1) };
+    if (s.monsters.some((m) => m.state === "hunt" && m.target === me.id && dist(m, me) < 5)) return { title: "SHHH", sub: "Stop. Don't speak. Let it lose you.", tone: "bad", bad: me.loud ?? 0 };
+  } else if (L.rule === "machines") {
+    if (s.monsters.some((m) => m.state === "hunt" && m.target === me.id)) return { title: "GET OUT OF SIGHT", sub: "Round a corner, or into another room.", tone: "bad" };
+    if ((me.expose ?? 0) > 0.35) return { title: "IN THE LIGHT", sub: "Step back. Now.", tone: "warn" };
+  } else if (L.rule === "party") {
+    if (s.ev?.kind === "statues") return { title: "DON'T MOVE", sub: moving > STILL ? "They can see you moving." : "Not until the music comes back.", tone: "bad", left: clamp(left / 5, 0, 1), bad: moving };
+    if (s.ev?.kind === "music") return { title: "MUSICAL STATUES", sub: "Get ready to stand still.", tone: "warn", left: clamp(left / 7, 0, 1) };
+  } else if ((me.gaze ?? 0) > 0.3) return { title: "LOOK AWAY", sub: "Turn round. Don't put it on your camera.", tone: "bad" };
+  return null;
 }
 
 interface Card { id: number; kind: string; title: string; sub?: string; tag?: string; dur: number }
@@ -157,20 +221,10 @@ export function PopperIcon() {
   return <img src="/art/popper.svg" alt="" aria-hidden="true" />;
 }
 
-const PA: Record<Phase, string> = {
-  mapping: "PA: “Staff, walk the whole floor before we open.”",
-  lights: "PA: “The park closes soon. Please enjoy the rides.”",
-  flicker: "PA: “Pl— please rema— calm. The p—wer is fine.”",
-  dark: "ATTENTION GUESTS. THE PARTY IS STARTING =)",
-  lift: "♪ ♫ ♪ ♫ ♪ (lift music) ♪ ♫ ♪",
-  won: "PA: “Thank you for visiting. Come back soon =)”",
-  lost: "PA: “Everyone is having FUN =)”",
-};
-
 /** The Lift between levels. "ride": the doors slide shut, the car shakes and jolts, the floor counter rolls and
  *  lands on the next level. "open": the doors open again onto the new level. It's all one CSS timeline started
  *  from where the ride is now (negative delay), so a late join or a re-render doesn't restart it. */
-function LiftDoors({ mode, level, left = 0 }: { mode: "ride" | "open"; level: number; left?: number }) {
+function LiftDoors({ mode, level, left = 0, sum }: { mode: "ride" | "open"; level: number; left?: number; sum?: string }) {
   const [delay] = useState(() => (mode === "ride" ? -(LIFT_TIME - left) : 0));
   const k = mode === "ride" ? 1 - left / LIFT_TIME : 1;
   const next = Math.min(LEVELS.length - 1, mode === "ride" ? level + 1 : level);
@@ -196,7 +250,8 @@ function LiftDoors({ mode, level, left = 0 }: { mode: "ride" | "open"; level: nu
         <div className="lift-panel">
           <div className="lift-floor">{shown}</div>
           <div className="lift-name">{msg}</div>
-          {mode === "ride" && <div className="lift-sub">Anyone who was down gets back up with one wristband.</div>}
+          {mode === "ride" && sum && <div className="lift-sum">{sum}</div>}
+          {mode === "ride" && <div className="lift-sub">Anyone who was down gets back up with one life.</div>}
         </div>
         <div className="lift-dim" />
       </div>
@@ -376,6 +431,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
   const yaw = useRef(0);
   const tickRef = useRef<(ms: number) => void>(() => {});
   const fovZoom = useRef(1);
+  const mvAvg = useRef(0);
 
   // Keep the screen on: you walk without touching it, and a locked phone stops sending its position
   // (a locked HOST phone freezes the game for everyone).
@@ -387,6 +443,13 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
   const [hasCam, setHasCam] = useState(!!sensors.stream);
   const [bump, setBump] = useState(0);
   // the Lift doors opening onto a new level (for a moment after the "level" event)
+  // the level's three rules, up while the doors open
+  const [brief, setBrief] = useState<number | null>(null);
+  const [booth, setBooth] = useState<string | null>(null);
+  const boothRef = useRef<string | null>(null);
+  boothRef.current = booth;
+  /** Level 1: when and where the last sonar ping went off */
+  const pingRef = useRef<{ at: number; x: number; y: number } | null>(null);
   const [liftOpen, setLiftOpen] = useState<{ n: number; at: number } | null>(null);
 
   const flash = useRef(false);
@@ -395,7 +458,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
   const calSrc = useRef<"gyro" | "compass" | "sim" | null>(null);
   const particles = useRef<Particle[]>([]);
   const jump = useRef<{ at: number; tint: string; kind?: MonsterKind } | null>(null);
-  const timing = useRef({ note: 0, beat: 0, ping: 0, buzz: 0 });
+  const timing = useRef({ note: 0, beat: 0, ping: 0, buzz: 0, breath: 0, phantom: 0, scrape: 0, ghostsAt: 0, ghosts: [] as { x: number; y: number }[], playingAt: 0 });
   const view = useRef<{ w: number; h: number; heading: number; pitch: number }>({ w: 400, h: 800, heading: 0, pitch: 0 });
   const fonts = useRef<Fonts>({ hud: "monospace", type: "monospace", display: "sans-serif", party: "cursive" });
 
@@ -457,7 +520,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           sound.ticket();
           const need = s?.settings.tickets ?? 3;
           const word = levelOf(s?.level).ticket;
-          showCard({ kind: "ticket", tag: "ADMIT ONE", title: `${word} ${e.n}/${need}`, sub: mine ? `You found a golden ${word.toLowerCase()}.` : `${who} found a golden ${word.toLowerCase()}.`, dur: 3.2 });
+          showCard({ kind: "ticket", tag: "ADMIT ONE", title: `${word} ${e.n}/${need}`, sub: levelOf(s?.level).rule === "crystals" || levelOf(s?.level).rule === "machines" ? `${mine ? "You" : who} got it to the Lift.` : mine ? "You found one." : `${who} found one.`, dur: 3.2 });
           burstConfetti(P, view.current.w / 2, view.current.h * 0.45, 70, 10);
           vibrate([60, 40, 60]);
           break;
@@ -474,7 +537,14 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           break;
         case "caught":
         case "down":
-          if (mine) {
+          if (mine) setBooth(null);
+          if (mine && e.text === "NO AIR") {
+            // nothing got you: you just ran out
+            sound.breath(0, 0.7);
+            sound.deny();
+            vibrate([400, 100, 400]);
+            if (e.kind === "caught") showCard({ kind: "caught", tag: "OUT OF AIR", title: "YOU BLACKED OUT", sub: `${e.n} left. Get to the Lift or a blue pocket.`, dur: 3.2 });
+          } else if (mine) {
             const m = s?.monsters.find((mm) => mm.name === e.text);
             jump.current = { at: performance.now() / 1000, tint: m?.tint ?? "#ff4fa3", kind: m?.kind };
             sound.caught();
@@ -483,15 +553,15 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
             vibrate([250, 80, 350]);
             flash.current = false;
             if (e.kind === "caught")
-              setTimeout(() => showCard({ kind: "caught", tag: `${e.text} FOUND YOU`, title: "GOTCHA =)", sub: `You lost a wristband. ${e.n} left. Get away!`, dur: 3.2 }), 900);
+              setTimeout(() => showCard({ kind: "caught", tag: `${e.text} FOUND YOU`, title: levelOf(s?.level).n === 3 ? "GOTCHA =)" : "IT GOT YOU", sub: `${e.n} ${e.n === 1 ? "life" : "lives"} left. Walk away from it now: it can't touch you for a few seconds.`, dur: 3.2 }), 900);
           } else {
-            toast(e.kind === "down" ? `${who} JOINED THE PARTY · REVIVE ${REVIVE_COST}◎` : `${who} WAS CAUGHT`, "#ff4fa3");
+            toast(e.kind === "down" ? `${who} IS DOWN · ${REVIVE_COST}◎ TO GET THEM UP` : `${who} WAS CAUGHT`, "#ff4fa3");
             if (e.kind === "down") sound.deny();
           }
           break;
         case "revive":
           sound.unlock();
-          if (mine) showCard({ kind: "lights", tag: "WELCOME BACK", title: "YOU'RE OUT", sub: `${e.text} pulled you out of the party.`, dur: 3 });
+          if (mine) showCard({ kind: "lights", tag: "WELCOME BACK", title: "GET UP", sub: `${e.text} got you back on your feet.`, dur: 3 });
           else toast(`${who} IS BACK`, "#7dffa8");
           break;
         case "pop": {
@@ -507,7 +577,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
         case "prize":
           if (mine) {
             sound.prize();
-            showCard({ kind: "ticket", tag: "PRIZE BOOTH", title: e.text ?? "PRIZE", dur: 2.4 });
+            showCard({ kind: "ticket", tag: "PRIZE", title: e.text ?? "PRIZE", dur: 2.4 });
           }
           break;
         case "popper":
@@ -520,7 +590,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
         case "flicker":
           sound.flicker();
           if (levelOf(s?.level).cycle) sound.say("Attention, guests. The park is now closing.");
-          showCard({ kind: "warn", tag: "⚠ WARNING", title: "POWER UNSTABLE", sub: levelOf(s?.level).cycle ? "The lights are failing. Get to somewhere safe." : "The lights are going. Whatever lives here is waking up.", dur: 3.4 });
+          showCard({ kind: "warn", tag: "⚠ WARNING", title: "POWER UNSTABLE", sub: levelOf(s?.level).cycle ? "The lights are failing. Guests move when you aren't looking." : "The lights are going. Whatever lives here is waking up.", dur: 3.4 });
           vibrate([100, 60, 100]);
           break;
         case "blackout":
@@ -529,29 +599,31 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
             const L = levelOf(s?.level);
             if (L.cycle) {
               setTimeout(() => sound.say("Lights out. Enjoy the party."), 1800);
-              showCard({ kind: "blackout", tag: `BLACKOUT #${e.n}`, title: "LIGHTS OUT", sub: `They come out in the dark. ${e.text ? e.text + " somewhere in the park." : ""}`, dur: 4.2 });
-            } else showCard({ kind: "blackout", tag: `LEVEL ${L.n} · ${L.name}`, title: L.n === 4 ? "RUN" : "LIGHTS OUT", sub: e.text ?? "", dur: 4.2 });
+              showCard({ kind: "blackout", tag: `BLACKOUT #${e.n}`, title: "LIGHTS OUT", sub: `They come out in the dark. ${e.text ? e.text + " somewhere in the house." : ""}`, dur: 4.2 });
+            } else showCard({ kind: "blackout", tag: `LEVEL ${L.n} · ${L.name}`, title: L.n === 4 ? "IT'S BEHIND YOU" : "LIGHTS OUT", sub: e.text ?? "", dur: 4.2 });
+            if (/[a-z]{4}/i.test(L.pa)) setTimeout(() => sound.say(L.pa.toLowerCase()), 1800);
           }
+          setBrief(null);
           vibrate([400, 100, 200]);
           break;
         case "lightson":
           sound.lightsOn();
           setTimeout(() => sound.say("Power restored. Thank you for your patience."), 600);
           flash.current = false;
-          showCard({ kind: "lights", tag: `SURVIVED BLACKOUT #${e.n}`, title: "LIGHTS ON", sub: "The Party Poopers have gone back to the party. You're safe — for now. Flashlight off to save battery.", dur: 3.8 });
+          showCard({ kind: "lights", tag: `SURVIVED BLACKOUT #${e.n}`, title: "LIGHTS ON", sub: "The guests have gone back to the party. Booths are open. Earn a ticket before it goes dark again.", dur: 3.8 });
           break;
         case "mapdone":
           sound.unlock();
-          showCard({ kind: "lights", tag: `${e.n} SPOTS MAPPED`, title: "HOUSE MAPPED", sub: `${session.savedMap ? `Saved on this phone as ${session.state?.settings.mapName ?? "a map"}: next time it opens straight away. ` : session.savedMap === false ? "Couldn't save this map (phone storage full: bin an old map in the lobby). " : ""}Everything on this level is on the paths you walked. Find the tickets, then back to the Lift.`, dur: 4.2 });
+          showCard({ kind: "lights", tag: `${e.n} SPOTS MAPPED`, title: "HOUSE MAPPED", sub: `${session.savedMap ? `Saved on this phone as ${session.state?.settings.mapName ?? "a map"}: next time it opens straight away. ` : session.savedMap === false ? "Couldn't save this map (phone storage full: bin an old map in the lobby). " : ""}Everything in the game is on the paths you walked.`, dur: 4.2 });
           break;
         case "exitopen":
           sound.win();
-          showCard({ kind: "exit", tag: `ALL ${levelOf(s?.level).ticket}S FOUND`, title: e.text ?? "THE LIFT IS OPEN", sub: "Go back to the Lift. Everyone still standing must be inside it together.", dur: 4.5 });
+          showCard({ kind: "exit", tag: `ALL ${levelOf(s?.level).ticket}S FOUND`, title: e.text ?? "THE LIFT IS OPEN", sub: levelOf(s?.level).rule === "pieces" ? "Back to the Lift, everyone. Then hold still while the pieces join up." : "Back to the Lift. Everyone still standing has to be inside it together.", dur: 4.5 });
           break;
         case "roomkick":
           if (mine) {
             sound.deny();
-            toast("THE ROOM WANTS YOU TO LEAVE", "#ff4fa3");
+            toast("YOU'VE BEEN IN HERE TOO LONG · GET OUT", "#ff4fa3");
           }
           break;
         case "safe":
@@ -564,7 +636,10 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           const at = Date.now();
           setLiftOpen({ n: L.n, at });
           setTimeout(() => setLiftOpen((o) => (o?.at === at ? null : o)), 2600);
-          setTimeout(() => showCard({ kind: "lights", ...L.intro, dur: 9 }), 1500);
+          pingRef.current = null;
+          setBooth(null);
+          setTimeout(() => setBrief(L.n), 1500);
+          setTimeout(() => setBrief((b) => (b === L.n ? null : b)), 19000);
           if (L.n !== 0 || (s?.t ?? 0) > 5) vibrate([60, 60, 60]);
           break;
         }
@@ -578,13 +653,104 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           vibrate([100, 200, 100, 200, 400]);
           break;
         case "relay":
+          if (levelOf(s?.level).rule === "party") {
+            sound.ding();
+            toast(e.text ?? "ANOTHER TICKET", "#ffd23f");
+            break;
+          }
           sound.deny();
           toast(e.text ?? "TOO SLOW", "#ff3a3a");
           vibrate([200, 100, 200]);
           break;
+        case "sniff":
+          if (mine) {
+            sound.growl(0);
+            sound.breath(0, 0.8);
+            setTimeout(() => sound.breath(0.3, 0.8), 2400);
+            // (no buzzing now: the phone's own buzz would feel like moving)
+          }
+          break;
+        case "passed":
+          if (mine) {
+            sound.unlock();
+            toast("IT'S GONE · +100", "#7dffa8");
+          }
+          break;
+        case "shift":
+          sound.flicker();
+          sound.roar();
+          toast("THE ROOMS ARE SHIFTING", "#ffe27a");
+          break;
+        case "water":
+          if (mine) {
+            sound.gulp();
+            toast("ALMOND WATER · HEAD CLEARER", "#cfeaf5");
+          }
+          break;
+        case "carry":
+          if (mine) {
+            sound.prize();
+            toast(e.text === "crystal" ? "CRYSTAL · CARRY IT TO THE LIFT" : "TICKET · TAKE IT TO THE BARRIER", "#ffd23f");
+            vibrate([40, 40, 40]);
+          } else toast(`${who} HAS A ${e.text === "crystal" ? "CRYSTAL" : "TICKET"}`, "#ffd23f");
+          break;
+        case "drop":
+          toast(mine ? "YOU DROPPED IT" : `${who} DROPPED THEIR ${e.text === "crystal" ? "CRYSTAL" : "TICKET"}`, "#ff6b6b");
+          break;
+        case "ping":
+          sound.sonar();
+          pingRef.current = { at: performance.now() / 1000, x: e.x!, y: e.y! };
+          if (mine) vibrate(80);
+          break;
+        case "roar":
+          sound.roar();
+          vibrate([500, 60, 300, 60, 200]);
+          break;
+        case "air":
+          if (mine) {
+            sound.breath(0, 0.6);
+            toast(e.text ?? "AIR LOW", "#6fb4ff");
+            vibrate([80, 80, 80]);
+          }
+          break;
+        case "spotted":
+          sound.horn();
+          if (mine) vibrate([300, 60, 300]);
+          else toast(`${who} HAS BEEN SPOTTED`, "#ffb347");
+          break;
+        case "lost_you":
+          if (mine) toast("IT LOST YOU", "#7dffa8");
+          break;
+        case "statues":
+          if (e.text === "stop") sound.scratch();
+          else sound.say("Musical statues!");
+          break;
+        case "moved":
+          sound.scream();
+          toast(mine ? "YOU MOVED" : `${who} MOVED`, "#ff3a3a");
+          break;
+        case "rage":
+          sound.scream();
+          toast(mine ? "YOU LOOKED TOO LONG" : `${who} LOOKED AT IT`, "#ff3a3a");
+          vibrate([200, 50, 200, 50, 200]);
+          break;
+        case "barricade":
+          sound.barricade();
+          if (mine) toast("BARRICADED · KEEP WALKING", "#ffcf9a");
+          break;
+        case "breakin":
+          if (dist(local.current, { x: e.x!, y: e.y! }) < 12) sound.barricade();
+          toast("IT BROKE THROUGH", "#ff3a3a");
+          break;
+        case "game":
+          if (mine && e.text) {
+            sound.click();
+            setBooth(e.text);
+          }
+          break;
         case "noise":
           if (mine) {
-            toast("IT HEARD YOU", "#6affe0");
+            toast("IT HEARD YOU · STOP", "#6affe0");
             vibrate([30, 30, 30, 30, 30]);
           }
           break;
@@ -825,11 +991,14 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
 
       // --- the microphone (only a loudness number is sent)
       session.noise = s.settings.mic && dark ? micLevel(dt) : 0;
+      // how much the phone moves (holding still is a rule on some levels); a joystick player's walking speed counts
+      session.motion = !useStick && sensors.motion ? sensors.shake : undefined;
 
       // --- safety: indoors, a quick walk is fine, running is not
       const mv = Math.hypot(L.x - L.sx, L.y - L.sy) / Math.max(dt, 1 / 120);
       L.sx = L.x;
       L.sy = L.y;
+      mvAvg.current += (Math.min(mv, 4) - mvAvg.current) * Math.min(1, dt * 4);
       L.run = mv > 2.3 ? L.run + dt : Math.max(0, L.run - dt * 2);
       if (house && L.run > 0.8 && now > L.slowAt) {
         L.slowAt = now + 6;
@@ -886,7 +1055,26 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           el.style.setProperty("--lvl-glow", LV.theme.glow);
         }
         el.classList.toggle("in-lift", s.phase === "lift");
+        el.classList.toggle("inside", s.phase !== "mapping" && dist(L, s.lift) < 1.5);
+        for (const k of ["shift", "roar", "statues"]) el.classList.toggle(`ev-${k}`, dark && s.ev?.kind === k);
         el.classList.toggle("humming", hum > 0.05 && Math.random() < hum * 0.5);
+      }
+
+      // --- Level 0: the rooms shift under you, and with your mind going the device starts to lie
+      let tricks: { spin: number; ghosts?: { x: number; y: number }[] } | null = null;
+      if (dark && LV.rule === "pieces" && me && !me.down) {
+        const lost = clamp(1 - (me.gauge ?? 100) / 35, 0, 1);
+        const T = timing.current;
+        if (lost > 0 && now > T.ghostsAt) {
+          T.ghostsAt = now + 5 + Math.random() * 6;
+          T.ghosts = Math.random() < 0.4 + lost * 0.5 ? Array.from({ length: 1 + Math.round(lost * 2) }, () => ({ x: L.x + (Math.random() - 0.5) * 12, y: L.y + (Math.random() - 0.5) * 12 })) : [];
+        }
+        if (lost > 0 && now > T.phantom) {
+          T.phantom = now + 7 + Math.random() * 10 * (1.4 - lost);
+          sound.phantom(Math.random() < 0.5 ? -0.9 : 0.9);
+        }
+        const turning = s.ev?.kind === "shift" ? Math.sin(((s.ev.until - s.t) / 7) * Math.PI) * 170 : 0;
+        tricks = { spin: turning + Math.sin(now * 0.9) * 28 * lost, ghosts: lost > 0 ? T.ghosts : undefined };
       }
 
       // --- canvases
@@ -928,6 +1116,8 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           fonts: fonts.current, particles: particles.current, jump: jump.current, radarBoost: (me?.radarUntil ?? 0) > s.t,
           bottomInset: 0, dt, hfov: hf, xr: proj, three: !!W3, noRadar: true,
           depth: xrOn ? X!.depth : null, dpr,
+          ping: pingRef.current ? now - pingRef.current.at : undefined, pingAt: pingRef.current ?? undefined,
+          spin: tricks ? tricks.spin : 0, ghosts: tricks?.ghosts,
         };
         drawWorld(vw);
         const tc = trk.current;
@@ -969,7 +1159,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       }
 
       // --- sound
-      sound.update(s.phase, danger, s.level, hum);
+      sound.update(s.phase, danger, s.level, hum, dark ? s.ev?.kind ?? null : null);
       // a guest has just started hunting YOU: it growls, from its direction
       for (const m of s.monsters) {
         const huntingMe = m.state === "hunt" && m.target === session.myId;
@@ -992,6 +1182,19 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           T.note = now + (nearest.kind === "runner" ? 0.5 : nearest.kind === "headlights" ? 0.85 : 1.1) + (nearest.d / hear) * 1.2;
         }
       }
+      // something close that you can't see: it breathes on the side it's on
+      if (nearest && nearest.d < (house ? 3.2 : 7) && Math.abs(nearest.rel) > 55 && now > T.breath && s.ev?.kind !== "statues") {
+        T.breath = now + 4.5 + Math.random() * 3;
+        sound.breath(Math.sin((nearest.rel * Math.PI) / 180), 0.45);
+      }
+      // the host thinks this phone is in a booth game but it isn't on screen (the page was reloaded): leave it
+      if (me?.playing && !boothRef.current) {
+        T.playingAt ||= now;
+        if (now - T.playingAt > 3) {
+          T.playingAt = 0;
+          session.act("boothwin", `${me.playing}:0`);
+        }
+      } else T.playingAt = 0;
       if (nearest && nearest.d < near && now > T.beat) {
         sound.heartbeat(0.3 + 0.4 * danger);
         T.beat = now + 0.42 + (nearest.d / near) * 0.9;
@@ -1052,7 +1255,28 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           xrLost: !!xr.current?.active && !!xr.current.cal && !xr.current.tracking,
           level: s.level,
           liftLeft: s.phase === "lift" ? Math.max(0, s.phaseEnd - s.t) : 0,
-          due: s.due !== undefined && dark && !s.exit ? Math.max(0, s.due - s.t) : null,
+          ...(() => {
+            const g = goalOf(hs, me.id);
+            const at = g?.x !== undefined && g.y !== undefined ? { x: g.x, y: g.y } : null;
+            const moving = session.motion ?? Math.min(1, mvAvg.current / JOY_MOTION);
+            const st = me.stat;
+            return {
+              goal: g ? { text: g.text, urgent: !!g.urgent, dist: at ? dist(L, at) : null, rel: at ? angleDiff(heading, bearing(L, at)) : null } : null,
+              gauge: gaugeOf(hs, hs.players[me.id], session.noise),
+              prompt: promptOf(hs, hs.players[me.id], moving),
+              carry: me.carry ? (me.carry === "crystal" ? "◆ CARRYING A CRYSTAL" : "★ CARRYING A TICKET") : null,
+              lift: s.phase === "mapping" || s.phase === "lift" ? null : (() => {
+                const inside = me.room === LIFT_ROOM.id || dist(L, s.lift) < 1.5;
+                return {
+                  dist: dist(L, s.lift), rel: angleDiff(heading, bearing(L, s.lift)), inside, go: !!s.exit,
+                  safe: dark && me.room === LIFT_ROOM.id && !me.roomKicked ? Math.max(0, ROOM_MAX - me.roomTime) : null,
+                  shut: me.roomKicked || (me.carry === "ticket" && !barrier(s).open),
+                };
+              })(),
+              cool: me.cool ?? 0,
+              sum: s.phase === "lift" ? `LEVEL ${s.level} CLEARED IN ${fmt(s.phaseStart - (s.levelStart ?? 0))}${st?.close ? ` · ${st.close} CLOSE CALL${st.close > 1 ? "S" : ""}` : ""} · CAUGHT ${st?.caught ?? 0}` : "",
+            };
+          })(),
         });
       }
     };
@@ -1304,13 +1528,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
         ? "PAGER: HOST PAUSED · HOST, KEEP THE GAME OPEN"
         : hud.roomOffline
           ? "PAGER: ROOM OFFLINE · RECONNECTING"
-          : levelOf(hud.level).n !== 3 && (hud.phase === "dark" || hud.phase === "flicker" || hud.phase === "lights")
-            ? hud.phase === "dark"
-              ? levelOf(hud.level).pa
-              : hud.phase === "flicker"
-                ? PA.flicker
-                : "PA: “Doors opening. Please mind the gap.”"
-            : PA[hud.phase];
+          : "";
   const ended = hud && (hud.phase === "won" || hud.phase === "lost");
 
   return (
@@ -1330,6 +1548,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       <canvas ref={fx} className="fx" />
       <div className="danger" />
       <div className="static-layer grain-img" />
+      <div className="lift-frame" aria-hidden="true" />
       <div className="cam cam-smudge" />
       <div className="cam cam-scratch" />
       <div className="cam cam-fringe" />
@@ -1348,19 +1567,14 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
             <span className="r">REC</span>
             <span className="clock">{hud.clock}</span>
           </div>
-          <div className={`pa ${paWarn ? "warn" : ""}`} key={paText}>
-            <span>{paText}</span>
-          </div>
+          <GoalNote goal={hud.goal} warn={paWarn ? paText : null} />
+          <Gauges g={hud.gauge} carry={hud.carry} />
           {hud.phase === "dark" && <div className="scrawl pa-scrawl">{levelOf(hud.level).scrawl}</div>}
           <div className="lvl-tag">LEVEL {hud.level} · {levelOf(hud.level).name}</div>
-          {hud.due !== null && (
-            <div className={`relay-timer ${hud.due < 10 ? "hot" : ""}`}>
-              TICKET RUNS IN <b>{Math.ceil(hud.due)}s</b>
-            </div>
-          )}
-          {hud.phase === "lift" && <LiftDoors mode="ride" level={hud.level} left={hud.liftLeft} />}
+          {hud.phase === "lift" && <LiftDoors mode="ride" level={hud.level} left={hud.liftLeft} sum={hud.sum} />}
           {hud.phase !== "lift" && liftOpen !== null && <LiftDoors key={liftOpen.at} mode="open" level={liftOpen.n} />}
 
+          {!booth && !brief && <Prompt p={hud.prompt} />}
           <div className="toasts">
             {toasts.map((t) => (
               <div key={t.id} className="toast" style={{ ["--c" as string]: t.color }}>
@@ -1383,7 +1597,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
 
           {hud.escape > 0 && hud.phase !== "won" && (
             <div className="escape-meter">
-              {levelOf(hud.level).n < LEVELS.length - 1 ? "IN THE LIFT · DOORS CLOSING…" : "ESCAPING…"}
+              {hud.level === 0 ? "HOLD STILL · DOORS CLOSING…" : hud.level < LEVELS.length - 1 ? "IN THE LIFT · DOORS CLOSING…" : "ESCAPING…"}
               <div className="bar">
                 <i style={{ width: `${hud.escape * 100}%` }} />
               </div>
@@ -1413,8 +1627,8 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
             </div>
           )}
 
-          {hud.action && !hud.down && (hud.phase !== "mapping" || calibrated) && (
-            <button className={`action-btn ${hud.action.cost > 0 && hud.coins < hud.action.cost ? "poor" : ""}`} onClick={doAction}>
+          {hud.action && !booth && !hud.prompt && !hud.down && (hud.phase !== "mapping" || calibrated) && (
+            <button className={`action-btn ${joyMode ? "up" : ""} ${hud.action.cost > 0 && hud.coins < hud.action.cost ? "poor" : ""}`} onClick={doAction}>
               {hud.action.label}
               {hud.action.cost > 0 && (
                 <small>
@@ -1432,6 +1646,10 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
               {!sensors.compass && <div className="look-hint">DRAG TO LOOK · WASD / ARROWS · F = LIGHT</div>}
             </>
           )}
+
+          {hud.phase === "dark" && !hud.down && <Gadget level={hud.level} cool={hud.cool} onUse={() => session.act(levelOf(hud.level).gadget!.a)} />}
+
+          {hud.lift && !hud.down && !booth && <LiftTag l={hud.lift} level={hud.level} />}
 
           <Pager
             hud={hud}
@@ -1460,7 +1678,25 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
         </div>
       )}
 
-      {card && !hud?.down && (
+      {brief !== null && hud && !ended && (hud.phase === "lights" || hud.phase === "flicker") && <LevelBrief level={brief} onDone={() => { sound.click(); setBrief(null); }} />}
+
+      {booth && hud && !hud.down && !ended && hud.phase !== "lift" && (
+        <BoothGame
+          key={booth}
+          which={(s?.booths.findIndex((b) => b.id === booth) ?? 0) % 2 ? "striker" : "pop"}
+          target={GAME_WIN}
+          dark={hud.phase === "dark"}
+          onHit={(good) => (good ? sound.pop() : sound.deny())}
+          onEnd={(hits) => {
+            session.act("boothwin", `${booth}:${hits}`);
+            if (hits < GAME_WIN) toast(`${hits} OF ${GAME_WIN} · NOT ENOUGH`, "#ff6b6b");
+            boothRef.current = null;
+            setBooth(null);
+          }}
+        />
+      )}
+
+      {card && !hud?.down && (!hud?.prompt || card.kind === "caught") && (
         <div key={card.id} className={`card ${card.kind}`} style={{ ["--dur" as string]: `${card.dur}s` }}>
           {card.tag && <div className="tag">{card.tag}</div>}
           <h1>{card.title}</h1>
@@ -1470,47 +1706,15 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
 
       {hud?.down && !ended && (
         <div className="party-overlay">
-          <div className="kicker">YOUR WRISTBANDS ARE GONE</div>
-          <h1>YOU&apos;RE AT THE PARTY NOW =)</h1>
+          <div className="kicker">NO LIVES LEFT</div>
+          <h1>{["IT HAS YOU", "THE CAVE KEEPS YOU", "PARKED FOREVER", "YOU'RE AT THE PARTY NOW =)", "CAUGHT"][hud.level]}</h1>
           <p>
-            Stay where you are. A teammate can pull you out for {REVIVE_COST} coins if they reach you. Everyone is having <i>such</i> a nice time.
+            Stay where you are and shout. A teammate can get you back up for {REVIVE_COST} coins if they reach you, and so does the next ride in the Lift.
           </p>
         </div>
       )}
 
-      {ended && s && (
-        <div className={`end ${hud!.phase}`}>
-          <div className="kicker">END OF TAPE · {camClock(s.t)}</div>
-          <h1>{hud!.phase === "won" ? "YOU ESCAPED" : "EVERYONE JOINED THE PARTY =)"}</h1>
-          <p className="sub">
-            {hud!.phase === "won"
-              ? `You walked out of Level Fun after ${s.blackouts} blackout${s.blackouts === 1 ? "" : "s"}. The music is still playing behind you.`
-              : "The lights came back on eventually. Nobody was there to see it."}
-          </p>
-          <div className="stats">
-            {Object.values(s.players)
-              .sort((a, b) => b.score - a.score)
-              .map((p, i) => (
-                <div className="row" key={p.id} style={{ animationDelay: `${0.6 + i * 0.15}s` }}>
-                  <span style={{ color: p.color }}>
-                    {i === 0 ? "★ " : ""}
-                    {p.name}
-                  </span>
-                  <span>
-                    ◎{p.coinsFound} · POPS {p.pops} · <b>{p.score}</b>
-                  </span>
-                </div>
-              ))}
-            <div className="row" style={{ animationDelay: "1.2s" }}>
-              <span>TIME IN THE PARK</span>
-              <b>{fmt(s.t)}</b>
-            </div>
-          </div>
-          <button className="btn primary" style={{ maxWidth: 380 }} onClick={onExit}>
-            BACK TO THE ENTRANCE <small>↩</small>
-          </button>
-        </div>
-      )}
+      {ended && s && <EndCard s={s} won={hud!.phase === "won"} clock={camClock(s.t)} onExit={onExit} />}
 
       {paused && (
         <div className="pause handbook-wrap">

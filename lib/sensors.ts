@@ -110,6 +110,8 @@ export class Sensors {
   motion = false;
   stepSensitivity = 1; // 0.65 (sensitive) .. 1.5 (strict)
   stride = 0.62; // last stride length, metres
+  /** how much the phone is moving right now, 0..1 */
+  shake = 0;
   strideScale = 1; // manual correction from the menu
   height = 1.65; // player's height in metres: sets the stride scale and the camera's eye height
   /** Steps waiting for a second one in rhythm (a single bump is not walking). */
@@ -137,6 +139,9 @@ export class Sensors {
     const rr = e.rotationRate;
     if (rr) this.spin = Math.max(this.spin, Math.hypot(rr.alpha ?? 0, rr.beta ?? 0, rr.gamma ?? 0));
     this.grav += (mag - this.grav) * 0.02; // slow average = gravity
+    // how much the phone is moving, 0..1: ~0.05 held still in a hand, ~0.8 walking
+    const jolt = Math.min(1, Math.abs(mag - this.grav) / 1.9 + (rr ? Math.hypot(rr.alpha ?? 0, rr.beta ?? 0, rr.gamma ?? 0) / 260 : 0));
+    this.shake += (jolt - this.shake) * (jolt > this.shake ? 0.25 : 0.05);
     this.smooth += (mag - this.grav - this.smooth) * 0.3; // low-pass: walking is 1–3 Hz
     const v = this.smooth;
     const now = performance.now() / 1000;

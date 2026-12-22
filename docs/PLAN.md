@@ -147,12 +147,15 @@ Each level gets its own **core action**, **threat**, **way to win**, **pressure*
 - [ ] M4. Map editor: view, pan/zoom, undo, auto-fix, erase, draw paths/walls/doors/rooms, place tags
 - [ ] M5. Editor: move/rotate a stretch (rubber band), re-walk a room, TEST WALK + mismatch
 - [ ] M6. Game uses the map: real walls (sight, paths, sound), doors, real hiding spots, rooms, stairs
-- [ ] L0. Yellow Rooms: freeze, shifting rooms, sanity, almond water, hum-only pieces, still-to-assemble
-- [ ] L1. Caves: noise meter, sonar ping, Crawlers over doors, air, carry one crystal, cave-ins, rope
-- [ ] L2. Car Park: patrol loops + beams, cover, torch bait, car alarms, pay → stamp → barrier
-- [ ] L3. Play Fun: look-to-freeze guests, booth mini-games, musical statues, balloons
-- [ ] L4. Run: don't-look rage, room relay, barricades, bait swap, escape ending + stats
-- [ ] X. Per-level director, music/PA, level-end cards, README, real A53 test
+(L0-L4 were built before M2-M6: the levels feeling the same was the biggest complaint.)
+- [x] L0. Yellow Rooms: freeze / HOLD STILL, shifting rooms, sanity + almond water, a lying device, hum-only pieces, hold still in the Lift to finish. (Waits for M6: doorways that really close)
+- [x] L1. Caves: noise meter, sonar, blind Crawlers, air + air pockets, carry one crystal, cave roars, rope. (Waits for M6: Crawlers over real doorways, cave-ins)
+- [x] L2. Car Park: patrol loops + beams, torch bait, alarms, pay -> carry -> barrier. (Waits for M6: hiding behind real furniture)
+- [x] L3. Play Fun: look-to-freeze guests, two booth games, musical statues. (Later: trap balloons, throw game)
+- [x] L4. Run: don't-look rage, timed tickets, barricades, bait swap, ending with times per level
+- [x] The play HUD: goal line with arrow, level gauge, one big prompt, rules card per level, gadget button. The Lift is a HUD element only (never drawn in 3D)
+- [x] tests/arena.ts: bots play every level and whole runs, to check each can be won, is dangerous and never jams
+- [ ] X. Real A53 test; tune difficulty with real players (the bots only show it's possible, not that it's fun)
 
 ---
 

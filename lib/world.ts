@@ -124,7 +124,7 @@ export function edgeSpot(R: number, avoid: Vec[], minR = 0.75): Vec {
 /** The level's monsters. `count` is the lobby's choice; Level 4 always has at least one Runner. */
 export function makeMonsters(count: number, level = 3): Monster[] {
   const kinds = levelOf(level).monsters;
-  return Array.from({ length: Math.max(1, count) }, (_, i) => ({
+  return Array.from({ length: Math.max(1, count) + (level === 2 || level === 1 ? 1 : 0) }, (_, i) => ({
     id: `m${level}_${i}`,
     kind: kinds[i % kinds.length],
     name: KIND_NAMES[kinds[i % kinds.length]][i % 5],

@@ -4,7 +4,7 @@ import type { Layout, TrailPt } from "./house";
 import type { MapPacket } from "./maps";
 
 /** "piece" (Level 0) and "crystal" (Level 1) count as golden tickets too. */
-export type ItemKind = "coin" | "bigcoin" | "battery" | "ticket" | "piece" | "crystal";
+export type ItemKind = "coin" | "bigcoin" | "battery" | "ticket" | "piece" | "crystal" | "water";
 
 export interface Item {
   id: string;
@@ -29,9 +29,9 @@ export interface Room {
 
 export interface Booth {
   id: string;
-  /** "pay": a car park pay machine that prints a ticket for coins (Level 2). Default: a prize booth. */
-  kind?: "prize" | "pay";
-  /** a pay machine that already printed its ticket */
+  /** "pay": a pay machine that prints a ticket (Level 2). "air": an air pocket (Level 1). Default: a game booth. */
+  kind?: "prize" | "pay" | "air";
+  /** a pay machine that already printed its ticket, or a game booth that already gave one */
   used?: boolean;
   x: number;
   y: number;
@@ -39,7 +39,7 @@ export interface Booth {
 }
 
 /** investigate: going to something it heard. search: looking around where it lost you. ceiling: a Crawler waiting above. */
-export type MonsterState = "away" | "roam" | "hunt" | "lit" | "lure" | "popped" | "investigate" | "search" | "ceiling";
+export type MonsterState = "away" | "roam" | "hunt" | "lit" | "lure" | "popped" | "investigate" | "search" | "ceiling" | "sniff" | "patrol" | "stuck";
 
 /** What kind of party guest: the classic one, a fast clown, or a ghost that drifts through walls. */
 export type MonsterKind = "guest" | "clown" | "ghost" | "bacteria" | "crawler" | "headlights" | "runner";
@@ -66,6 +66,10 @@ export interface Monster {
   lx?: number;
   ly?: number;
   lt?: number;
+  /** a player's camera is on it right now, so it stands still (Level 3) */
+  watched?: boolean;
+  /** angry until this time: faster, and looking at it doesn't stop it */
+  rageUntil?: number;
   /** seconds left in a search / on the ceiling */
   timer?: number;
 }
@@ -96,6 +100,24 @@ export interface Player {
   connected: boolean;
   /** how loud this player's microphone is right now, 0..1 (0 when the mic is off) */
   noise?: number;
+  /** how much the phone is moving, 0..1: ~0.1 held still in a hand, 1 walking (the motion sensor) */
+  motion?: number;
+  /** everything a monster can hear from this player, 0..1: voice, footsteps, a rattling crystal */
+  loud?: number;
+  /** this level's own gauge, 0..100: sanity (Level 0), air (Level 1) */
+  gauge?: number;
+  /** Level 2: how close the headlights are to spotting this player, 0..1 */
+  expose?: number;
+  /** Level 4: how long this player has been looking at the Runner, 0..1 (1 = it rages) */
+  gaze?: number;
+  /** a crystal or an unstamped ticket in this player's hands, on its way to the Lift */
+  carry?: "crystal" | "ticket" | null;
+  /** the booth game this player is in the middle of (host only) */
+  playing?: string | null;
+  /** seconds until the level's gadget (sonar, barricade) works again */
+  cool?: number;
+  /** what this player did on this level, for the card at the end of it */
+  stat?: { caught: number; close: number; found: number };
   /** walking speed (m/s, smoothed, host only) */
   speed?: number;
   /** seconds this player has stood still (host only) */
@@ -132,7 +154,26 @@ export type EventKind =
   | "level"
   | "relay"
   | "noise"
-  | "setlift";
+  | "setlift"
+  /** Level 0: it's right in front of you, sniffing: hold still. Then: it left. */
+  | "sniff"
+  | "passed"
+  | "shift"
+  | "water"
+  | "carry"
+  | "drop"
+  | "ping"
+  | "roar"
+  | "air"
+  | "spotted"
+  | "lost_you"
+  | "statues"
+  | "moved"
+  | "rage"
+  | "barricade"
+  | "breakin"
+  /** Level 3: this player's booth game starts on their phone */
+  | "game";
 
 export interface GameEvent {
   seq: number;
@@ -143,6 +184,22 @@ export interface GameEvent {
   x?: number;
   y?: number;
   n?: number;
+}
+
+/** Something going on over the whole level for a while (shifting rooms, a cave roar, musical statues). */
+export interface LevelEvent {
+  kind: "shift" | "roar" | "music" | "statues";
+  until: number;
+}
+
+/** Level 4: a barricade someone put down. The Runner has to break through it. */
+export interface Barrier {
+  id: string;
+  x: number;
+  y: number;
+  z?: number;
+  /** seconds of breaking left */
+  hp: number;
 }
 
 export interface Decoy {
@@ -182,6 +239,14 @@ export interface GameState {
   /** host only, never sent: each player's walk while mapping (becomes the map's trails) */
   walks?: Record<string, TrailPt[]>;
   decoys: Decoy[];
+  /** what's happening on the level right now, if anything */
+  ev?: LevelEvent | null;
+  /** when the next one starts (host only) */
+  nextEv?: number;
+  barriers?: Barrier[];
+  /** when this level started, and how long each finished level took (for the cards) */
+  levelStart?: number;
+  splits?: number[];
   events: GameEvent[];
   seq: number;
 }
@@ -195,7 +260,7 @@ export interface LobbyPlayer {
 // ---- network messages ----
 export type ClientMsg =
   | { type: "hello"; id: string; name: string }
-  | { type: "in"; x: number; y: number; z: number; heading: number; flash: boolean; n?: number }
+  | { type: "in"; x: number; y: number; z: number; heading: number; flash: boolean; n?: number; mo?: number }
   | { type: "act"; a: ActionKind; id?: string }
   | { type: "ping" };
 
@@ -208,4 +273,4 @@ export type HostMsg =
   | { type: "map"; map: MapPacket | null }
   | { type: "kick"; reason: string };
 
-export type ActionKind = "unlock" | "booth" | "popper" | "revive" | "finishmap" | "setlift" | "pay";
+export type ActionKind = "unlock" | "booth" | "popper" | "revive" | "finishmap" | "setlift" | "pay" | "ping" | "barricade" | "boothwin";

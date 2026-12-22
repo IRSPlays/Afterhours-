@@ -1,79 +1,63 @@
 "use client";
 
-const memos: { h: string; body: React.ReactNode; r: string }[] = [
+import { LEVELS } from "@/lib/levels";
+
+const memos: { h: string; body: React.ReactNode }[] = [
   {
     h: "WHAT THIS IS",
-    r: "-0.8deg",
     body: (
       <p>
-        Your phone is a camcorder. Walk around a real playground with your team. The game counts your steps and
-        watches which way you turn, and puts coins, batteries, doors and <i>other things</i> into the camera view as
-        real 3D objects. Everyone starts on the same spot and calibrates together. Turn your body to look around.
+        Your phone is a camera into something that&apos;s in your house. Walk through your own rooms: the game counts your steps, feels
+        which way you turn, and puts things in front of you. Five levels, one Lift. Each level has its own rules, and its own way to get you.
       </p>
     ),
   },
   {
-    h: "WHILE THE LIGHTS ARE ON",
-    r: "0.6deg",
+    h: "BEFORE THE FIRST GAME",
     body: (
       <ul>
-        <li>You are safe. Nothing hunts you in the light.</li>
-        <li>Collect coins. Coins come in trails: follow them. Grab several quickly for a combo.</li>
-        <li>Find batteries: the flashlight only lasts 3 minutes.</li>
-        <li>Spend coins to unlock STAFF ONLY rooms before it gets dark.</li>
+        <li>Map the house once: walk every room you want to play in. The phone keeps the map.</li>
+        <li>Everyone starts on the same spot, aiming at the same thing. That spot is the Lift.</li>
+        <li>Lost your place? Stand on the Lift spot and tap RE-AIM.</li>
       </ul>
     ),
   },
   {
-    h: "WHEN THE LIGHTS GO OUT",
-    r: "-0.4deg",
+    h: "EVERY LEVEL",
     body: (
       <ul>
-        <li>It happens without warning after 5+ minutes. The lights flicker first.</li>
-        <li>The camera goes dark. Only your flashlight shows things.</li>
-        <li>The Party Poopers come out. Listen: their music box gets louder and pans left or right toward them. Your heart beats faster when one is close.</li>
-        <li>Red blips on the motion radar and arrows at the edge of the screen show where they are.</li>
+        <li>The note at the top says what to do next. The arrow points at it.</li>
+        <li>The lights go out. Get what the level asks for, then everyone back to the Lift.</li>
+        <li>In the dark the Lift is safe, but only for a short while. Go out and it recovers.</li>
+        <li>Three lives. If you go down, stay there and shout: a teammate can get you up for 8 coins.</li>
       </ul>
     ),
   },
-  {
-    h: "HOW TO SURVIVE A PARTY POOPER",
-    r: "0.9deg",
+  ...LEVELS.map((L) => ({
+    h: `LEVEL ${L.n} · ${L.name}`,
     body: (
       <ul>
-        <li><b>Shine your light on it.</b> It freezes. Hold the beam for 2–3 seconds and it pops into confetti.</li>
-        <li>But light attracts them from further away. Use it carefully.</li>
-        <li>Walk away. They are slow, but they never stop. If it turns its head all the way round to look at you, it has noticed you.</li>
-        <li>Hide in an unlocked room. It only protects you for 45 seconds per blackout.</li>
-        <li>Throw a Party Popper to lure them away.</li>
+        {L.rules.map(([, text]) => {
+          const cut = text.search(/[.:]/);
+          return <li key={text}><b>{text.slice(0, cut + 1)}</b>{text.slice(cut + 1)}</li>;
+        })}
       </ul>
     ),
-  },
-  {
-    h: "HOW TO ESCAPE",
-    r: "-0.7deg",
-    body: (
-      <p>
-        <b>Golden tickets</b> only appear in the dark. Look for the beam of light in the sky. Collect them all and an EXIT opens
-        somewhere in the park. Everyone still standing must reach it together.
-        <br />
-        <br />
-        Caught 3 times and you&apos;re &quot;at the party&quot;. A teammate can bring you back for 8 coins.
-      </p>
-    ),
-  },
+  })),
   {
     h: "STAY SAFE (REALLY)",
-    r: "0.4deg",
     body: (
       <ul>
-        <li>Play in daylight or a well-lit park. The darkness is only in the game.</li>
-        <li>Walk, don&apos;t run while looking at the screen. Watch for roads, water, steps and people.</li>
-        <li>Choose a play area with no roads inside it. Stay inside the red circle on the radar.</li>
+        <li>Walk. Never run. Nothing in the game needs it.</li>
+        <li>Keep the real lights on. The darkness is only on the screen.</li>
+        <li>No stairs, no balcony, no kitchen while someone&apos;s cooking. Pick things up off the floor first.</li>
+        <li>Look past the phone. Furniture doesn&apos;t show up on the tracker.</li>
       </ul>
     ),
   },
 ];
+
+const TILT = ["-0.8deg", "0.6deg", "-0.4deg", "0.9deg", "-0.7deg", "0.4deg"];
 
 export default function HowTo({ onBack }: { onBack: () => void }) {
   return (
@@ -85,10 +69,10 @@ export default function HowTo({ onBack }: { onBack: () => void }) {
         </button>
         <div className="howto">
           <div className="kicker" style={{ textAlign: "center" }}>
-            MEMOS FOUND IN THE STAFF ROOM
+            MEMOS FOUND IN THE LIFT
           </div>
           {memos.map((m, i) => (
-            <div className="memo" key={m.h} style={{ ["--r" as string]: m.r, animationDelay: `${i * 0.08}s` }}>
+            <div className="memo" key={m.h} style={{ ["--r" as string]: TILT[i % TILT.length], animationDelay: `${i * 0.08}s` }}>
               <h4>{m.h}</h4>
               {m.body}
             </div>

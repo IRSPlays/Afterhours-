@@ -185,7 +185,7 @@ export class Sound {
    * Called every frame: sets the music/ambience for the current moment.
    * danger 0..1 = how close the nearest Party Guest is.
    */
-  update(phase: Phase, danger: number, level = 3, hum = 0) {
+  update(phase: Phase, danger: number, level = 3, hum = 0, ev: string | null = null) {
     if (!this.ctx) return;
     if (this.lobbyTimer) this.stopLobby();
     const carnival = this.loops.get("carnival");
@@ -202,6 +202,9 @@ export class Sound {
     const dark = phase === "dark";
     const over = phase === "won" || phase === "lost";
     const party = level === 3;
+    // the music has stopped. Nothing at all.
+    const hush = ev === "statues";
+    const music = ev === "music";
     if (phase === "lift") {
       // lift music: the music box, slow and centred, and the car humming
       for (const n of ["carnival", "flicker", "drone", "chase", "wind"] as const) this.loop(n, 0, 0.8);
@@ -225,14 +228,15 @@ export class Sound {
       const h = this.loops.get("hum");
       if (h && level === 0) h.el.playbackRate = 1 + hum * 0.12;
     }
-    this.loop("carnival", over || !party ? 0 : phase === "mapping" ? 0.12 : phase === "lights" ? 0.3 : phase === "flicker" ? 0.32 : 0, 1.2);
+    this.loop("carnival", over || !party ? 0 : phase === "mapping" ? 0.12 : phase === "lights" ? 0.3 : phase === "flicker" ? 0.32 : music ? 0.55 : 0, hush ? 0.05 : 1.2);
+    if (carnival && music) carnival.el.playbackRate = 0.78;
     this.loop("flicker", phase === "flicker" ? 0.35 : 0, 0.3);
-    this.loop("drone", dark ? (level === 0 ? 0.25 : 0.45) + danger * 0.25 : 0, 2);
+    this.loop("drone", hush ? 0 : ev === "roar" ? 0.9 : dark ? (level === 0 ? 0.25 : 0.45) + danger * 0.25 : 0, hush ? 0.1 : ev === "roar" ? 0.6 : 2);
     // the base layer under everything at night: wind through the empty halls (the caves are windiest)
-    this.loop("wind", dark ? (level === 1 ? 0.3 : level === 0 ? 0.05 : 0.16) : phase === "flicker" ? 0.08 : 0, 3);
+    this.loop("wind", hush ? 0 : ev === "roar" ? 0.9 : dark ? (level === 1 ? 0.3 : level === 0 ? 0.05 : 0.16) : phase === "flicker" ? 0.08 : 0, hush ? 0.1 : ev === "roar" ? 0.6 : 3);
     // chase music swells as something closes in; on Level 4 it never quite stops
-    const chase = dark && danger > 0.25 ? Math.min(0.75, (danger - 0.25) * 1.4) : 0;
-    this.loop("chase", Math.max(chase, dark && level === 4 ? 0.3 : 0), danger > 0.25 ? 0.8 : 2.5);
+    const chase = !hush && dark && danger > 0.25 ? Math.min(0.75, (danger - 0.25) * 1.4) : 0;
+    this.loop("chase", Math.max(chase, dark && !hush && level === 4 ? 0.3 : 0), danger > 0.25 ? 0.8 : 2.5);
     if (carnival && phase === "flicker" && party) {
       // the funfair music winds down like a dying record player
       // (a few times a second, not every frame: each change restarts the browser's resampler)
@@ -245,7 +249,7 @@ export class Sound {
     if (this.now - this.boxSeen > 1.2) this.loop("musicbox", 0, 1.5);
 
     // Night ambience, per level, somewhere around you.
-    if (dark && this.now > this.nextAmb) {
+    if (dark && !hush && this.now > this.nextAmb) {
       this.nextAmb = this.now + 9 + Math.random() * 14 - danger * 5;
       const pan = Math.random() * 2 - 1;
       if (level === 1) {
@@ -511,6 +515,67 @@ export class Sound {
       this.burst(0.12, { freq: 2500, type: "highpass", vol: 0.6 });
       this.tone(600, 0.3, { type: "square", vol: 0.06, to: 1500, delay: 0.05 });
     }
+  }
+  /** Something breathing: slow, wet, right by your ear. */
+  breath(pan = 0, vol = 0.5) {
+    if (!this.ctx) return;
+    for (const [d, f] of [[0, 520], [1.15, 340]] as const) {
+      const c = this.ctx, t0 = this.now + d;
+      const src = c.createBufferSource();
+      src.buffer = this.noiseBuf;
+      src.loop = true;
+      const bp = c.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.Q.value = 2.2;
+      bp.frequency.setValueAtTime(f * 0.7, t0);
+      bp.frequency.linearRampToValueAtTime(f, t0 + 0.45);
+      bp.frequency.linearRampToValueAtTime(f * 0.6, t0 + 1);
+      const g = c.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(vol, t0 + 0.4);
+      g.gain.linearRampToValueAtTime(0.0001, t0 + 1.05);
+      const p = c.createStereoPanner();
+      p.pan.value = Math.max(-1, Math.min(1, pan));
+      src.connect(bp).connect(g).connect(p).connect(this.master);
+      src.start(t0, Math.random());
+      src.stop(t0 + 1.1);
+    }
+  }
+  /** Sonar: one clean note and its echoes. */
+  sonar() {
+    for (let i = 0; i < 4; i++) this.tone(1180, 0.9, { vol: 0.22 / (i * 1.8 + 1), delay: i * 0.42, to: 1120 });
+  }
+  /** The cave: rock moving somewhere very big. */
+  roar() {
+    this.boom(0.9);
+    this.boom(0.6, 0.7);
+    this.play("slam", { vol: 0.7, rate: 0.5, verb: 1 });
+    this.play("dissonant", { vol: 0.4, rate: 0.5, verb: 1, delay: 0.3 });
+  }
+  gulp() {
+    for (let i = 0; i < 3; i++) this.tone(180 + i * 25, 0.12, { vol: 0.22, to: 420, delay: i * 0.22 });
+  }
+  /** Furniture dragged and slammed into a doorway. */
+  barricade() {
+    this.burst(0.35, { freq: 400, vol: 0.4 });
+    if (!this.play("slam", { vol: 0.8, rate: 0.9, delay: 0.25 })) this.boom(0.5, 0.25);
+  }
+  /** Spotted: a horn, held down. */
+  horn() {
+    for (const f of [349, 440]) this.tone(f, 1.1, { type: "sawtooth", vol: 0.14, attack: 0.02 });
+  }
+  /** Music cut dead: a needle off a record. */
+  scratch() {
+    this.burst(0.12, { freq: 3200, type: "bandpass", vol: 0.6 });
+    this.tone(700, 0.16, { type: "sawtooth", vol: 0.12, to: 90 });
+  }
+  scream() {
+    this.play("jumpscare", { vol: 0.55, rate: 0.8, verb: 0.8 });
+    this.play("growl", { vol: 0.9, rate: 1.3 });
+  }
+  /** Nobody there: a step or a whisper from behind (low sanity). */
+  phantom(pan: number) {
+    this.play(Math.random() < 0.5 ? "footsteps" : "childwhisper", { vol: 0.5, pan, verb: 0.3 });
   }
   win() {
     for (const n of LOOPS) this.loop(n, 0, 0.5);

@@ -1,5 +1,6 @@
 // Canvas renderer for the "fake AR" layer: things are placed on top of the live camera
 // using GPS distance + compass bearing, like a heads-up display.
+import { beamOf } from "./ai";
 import { depthHides, drawOccluded, occlusion, type Box } from "./occlusion";
 import type { DepthGrid } from "./xr";
 import { HFOV, LIGHT_CONE, POP_TIME, VIEW_DIST, GRAB_TIME, scaleOf } from "./config";
@@ -41,6 +42,14 @@ export interface View {
   dpr?: number;
   /** The 3D layer draws the models; this canvas only adds labels, radar and effects. */
   three?: boolean;
+  /** seconds since the last sonar ping (Level 1: the tracker only knows what the sonar shows) */
+  ping?: number;
+  /** where that ping came from */
+  pingAt?: Vec;
+  /** the device is lying: turn the tracker by this many degrees (shifting rooms, low sanity) */
+  spin?: number;
+  /** contacts that aren't there (low sanity) */
+  ghosts?: Vec[];
   /** The HUD draws the tracker on the staff pager instead. */
   noRadar?: boolean;
 }
@@ -349,102 +358,6 @@ function drawBooth(v: View, x: number, y: number, s: number, t: number, d: numbe
   ctx.font = `${h * 0.16}px ${v.fonts.party}`;
   ctx.textAlign = "center";
   ctx.fillText("PRIZES", 0, -h * 0.5);
-  ctx.restore();
-}
-
-/**
- * The Lift, drawn flat: a steel frame, the floor number and a lamp over the doors (green once it can take
- * you up), and the warm lit car inside when the doors are open. Fills (0,0)-(w,h). Used by the 2D view and,
- * as a texture on a flat card that always faces you, by the 3D view.
- */
-export function paintLift(c: CanvasRenderingContext2D, w: number, h: number, o: { level: number; exit: boolean; open: boolean; font?: string }) {
-  const font = o.font ?? "Impact, sans-serif";
-  c.save();
-  c.clearRect(0, 0, w, h);
-  // the frame
-  const fr = c.createLinearGradient(0, 0, w, 0);
-  fr.addColorStop(0, "#1d1e20"); fr.addColorStop(0.5, "#3a3c40"); fr.addColorStop(1, "#1d1e20");
-  c.fillStyle = fr;
-  c.fillRect(0, 0, w, h);
-  const top = h * 0.15, L = w * 0.09, R = w * 0.91, ow = R - L;
-  // inside the car: warm, a little too bright
-  if (o.open) {
-    const g = c.createLinearGradient(0, top, 0, h);
-    g.addColorStop(0, "#fff4d6"); g.addColorStop(0.55, "#e2c48a"); g.addColorStop(1, "#7a5f34");
-    c.fillStyle = g;
-    c.fillRect(L, top, ow, h - top);
-    // the back wall's panels and handrail, the floor
-    c.strokeStyle = "rgba(90,64,30,0.45)";
-    c.lineWidth = w * 0.012;
-    for (let i = 1; i < 3; i++) c.strokeRect(L + ow * 0.2 + (i - 1) * ow * 0.32, top + (h - top) * 0.12, ow * 0.28, (h - top) * 0.6);
-    c.fillStyle = "#c9a35a";
-    c.fillRect(L + ow * 0.16, top + (h - top) * 0.5, ow * 0.68, h * 0.018);
-    c.fillStyle = "#4a3a22";
-    c.fillRect(L, h - (h - top) * 0.1, ow, (h - top) * 0.1);
-    c.fillStyle = "#0d2a16";
-    c.fillRect(w * 0.3, top + (h - top) * 0.26, w * 0.4, h * 0.075);
-    c.fillStyle = "#4dff88";
-    c.font = `${h * 0.05}px ${font}`;
-    c.textAlign = "center";
-    c.textBaseline = "middle";
-    c.fillText("SAFE INSIDE", w / 2, top + (h - top) * 0.32);
-  }
-  // the doors: brushed steel, pushed to the sides when open
-  const dw = o.open ? ow * 0.13 : ow / 2;
-  for (const left of [true, false]) {
-    const x = left ? L : R - dw;
-    const g = c.createLinearGradient(x, 0, x + dw, 0);
-    g.addColorStop(0, "#6b6f74"); g.addColorStop(0.35, "#b5babe"); g.addColorStop(0.7, "#7d8186"); g.addColorStop(1, "#5a5e62");
-    c.fillStyle = g;
-    c.fillRect(x, top, dw, h - top);
-    c.fillStyle = "rgba(0,0,0,0.25)";
-    for (let i = 0; i < 6; i++) c.fillRect(x + (dw * i) / 6, top, 1, h - top);
-    c.fillStyle = "#16171a";
-    c.fillRect(left ? x + dw - w * 0.012 : x, top, w * 0.012, h - top);
-    c.fillStyle = "#3a3d40";
-    c.fillRect(x, h - (h - top) * 0.1, dw, (h - top) * 0.1);
-  }
-  // the header: LIFT, the floor number, the lamp
-  c.fillStyle = "#0c0c0d";
-  c.fillRect(0, 0, w, top);
-  c.fillStyle = "#140604";
-  c.fillRect(w * 0.38, top * 0.12, w * 0.24, top * 0.76);
-  c.fillStyle = "#ff5a3a";
-  c.shadowColor = "#ff5a3a";
-  c.shadowBlur = w * 0.04;
-  c.font = `${top * 0.7}px ${font}`;
-  c.textAlign = "center";
-  c.textBaseline = "middle";
-  c.fillText(String(o.level), w / 2, top * 0.54);
-  c.shadowBlur = 0;
-  c.fillStyle = "#9a9a9a";
-  c.font = `${top * 0.36}px ${font}`;
-  c.fillText("LIFT", w * 0.2, top * 0.54);
-  const lamp = o.exit ? "#4dff88" : "#ff4030";
-  c.fillStyle = lamp;
-  c.shadowColor = lamp;
-  c.shadowBlur = w * 0.05;
-  c.beginPath();
-  c.arc(w * 0.8, top * 0.5, top * 0.2, 0, Math.PI * 2);
-  c.fill();
-  c.shadowBlur = 0;
-  // once it can take you up, the whole frame glows green
-  if (o.exit) {
-    c.strokeStyle = "#4dff88";
-    c.lineWidth = w * 0.03;
-    c.strokeRect(w * 0.015, w * 0.015, w - w * 0.03, h - w * 0.03);
-  }
-  c.restore();
-}
-
-/** The Lift in the 2D view (no WebGL): the flat drawing, standing on the floor where it is. */
-function drawLift2D(v: View, x: number, y: number, size: number, level: number, exit: boolean, open: boolean) {
-  const H = size, W = H * 0.72;
-  const ctx = v.ctx;
-  ctx.save();
-  ctx.translate(x - W / 2, y - H);
-  ctx.scale(W / 256, H / 356);
-  paintLift(ctx, 256, 356, { level, exit, open, font: v.fonts.display });
   ctx.restore();
 }
 
@@ -876,11 +789,6 @@ export function drawWorld(v: View) {
     if (!p.visible || p.d > 90) continue;
     list.push({ d: p.d, box: boxOf(p, 36, 0.8), draw: () => drawBooth(v, p.x, p.y, Math.max(p.size, 36), t, p.d, lightAt(v, p.rel, p.d) + 0.3) });
   }
-  // the Lift, always there (home): flat, like everything in this view
-  if (s.lift && s.phase !== "mapping" && !v.three) {
-    const p = project(v, s.lift, 2.8);
-    if (p.visible) list.push({ d: p.d, draw: () => drawLift2D(v, p.x, p.y, Math.max(p.size, 46), s.level, !!s.exit, s.phase !== "lift") });
-  }
   for (const dcy of v.three ? [] : s.decoys) {
     const p = project(v, dcy, 0.6);
     if (!p.visible) continue;
@@ -971,7 +879,9 @@ function drawThreatEdges(v: View) {
     if (m.state === "popped" || m.state === "away") continue;
     const d = dist(v.me, m);
     const warn = 20 * Math.max(scaleOf(s.settings.radius), 0.45);
-    if (d > warn) continue;
+    // only something that's on to you, or right behind you: the rest you have to hear
+    const onYou = (m.state === "hunt" || m.state === "stuck") && m.target === v.myId;
+    if (d > warn || (!onYou && d > warn * 0.35) || (m.kind === "crawler" && !onYou)) continue;
     const rel = angleDiff(v.heading, bearing(v.me, m));
     if (Math.abs(rel) < (v.hfov || HFOV) / 2 - 4) continue;
     const side = rel > 0 ? 1 : -1;
@@ -1109,7 +1019,7 @@ export function drawRadar(v: View, o?: { ctx: CanvasRenderingContext2D; cx: numb
   const toScreen = (wx: number, wy: number) => {
     const dx = wx - v.me.x, dy = wy - v.me.y;
     // rotate the world by +heading so whatever you face ends up straight up on the radar
-    const a = (v.heading * Math.PI) / 180;
+    const a = ((v.heading + (v.spin ?? 0)) * Math.PI) / 180;
     const rx = dx * Math.cos(a) - dy * Math.sin(a);
     const ry = dx * Math.sin(a) + dy * Math.cos(a);
     return { x: (rx / range) * R, y: (-ry / range) * R };
@@ -1153,16 +1063,50 @@ export function drawRadar(v: View, o?: { ctx: CanvasRenderingContext2D; cx: numb
     ctx.globalAlpha = 1;
   };
 
+  // Level 1: a sonar ping lights everything up for a few seconds
+  const sonar = s.level === 1 && s.phase === "dark";
+  const pinged = sonar && v.ping !== undefined && v.ping < 6;
+  if (pinged && v.pingAt && v.ping! < 2) {
+    const q = toScreen(v.pingAt.x, v.pingAt.y);
+    ctx.strokeStyle = `rgba(${P.sweep},${1 - v.ping! / 2})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(q.x, q.y, v.ping! * R * 0.8, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  // Level 2: where the beams are pointing
+  if (s.level === 2 && s.phase === "dark") {
+    const B = beamOf(s);
+    for (const m of s.monsters) {
+      if (m.state === "away" || m.state === "popped") continue;
+      const q = toScreen(m.x, m.y);
+      const mid = ((m.facing - v.heading - 90) * Math.PI) / 180, half = (B.half * Math.PI) / 180;
+      ctx.fillStyle = m.state === "hunt" ? "rgba(255,60,30,0.5)" : "rgba(255,240,170,0.38)";
+      ctx.beginPath();
+      ctx.moveTo(q.x, q.y);
+      ctx.arc(q.x, q.y, (B.len / range) * R, mid - half, mid + half);
+      ctx.fill();
+    }
+  }
+  for (const b of s.barriers ?? []) dot(b.x, b.y, "#ffcf9a", 4, "sq");
   for (const it of s.items) {
     const d = dist(v.me, it);
-    // pieces and crystals aren't on the tracker: you find them by the hum and in the dark
-    if (it.kind === "piece" || it.kind === "crystal") continue;
+    // pieces and crystals aren't on the tracker: you find them by the hum and in the dark (or by sonar)
+    if (it.kind === "piece" || (it.kind === "crystal" && !pinged)) continue;
+    if (it.kind === "crystal") {
+      dot(it.x, it.y, "#eafffb", 4.5, "dot", Math.max(0, 1 - v.ping! / 6));
+      continue;
+    }
+    if (it.kind === "water") {
+      if (d < range) dot(it.x, it.y, "#9fdcff", 3.2);
+      continue;
+    }
     if (it.kind === "ticket") dot(it.x, it.y, "#ffd54a", 4 + Math.sin(t * 6), "dot");
     else if (it.kind === "battery" && d < range) dot(it.x, it.y, "#5dff9b", 2.5);
     else if (d < range / 2) dot(it.x, it.y, "#f5c518", 2);
   }
   for (const r of s.rooms) dot(r.x, r.y, r.unlocked ? "#ffcf6e" : "#a89a72", 3.5, "sq");
-  for (const b of s.booths) if (!b.used) dot(b.x, b.y, b.kind === "pay" ? "#ffb347" : "#ff6b81", 3.5, "sq");
+  for (const b of s.booths) if (!b.used) dot(b.x, b.y, b.kind === "pay" ? "#ffb347" : b.kind === "air" ? "#4aa8ff" : "#ff6b81", b.kind === "air" ? 5 : 3.5, b.kind === "air" ? "dot" : "sq");
   // the Lift, always: home
   if (s.lift && s.phase !== "mapping") {
     // a little Lift: frame, two doors, an up arrow; pinned to the edge when it's out of range; green and
@@ -1190,10 +1134,15 @@ export function drawRadar(v: View, o?: { ctx: CanvasRenderingContext2D; cx: numb
     ctx.fill();
   }
   for (const pl of Object.values(s.players)) if (pl.id !== v.myId) dot(pl.x, pl.y, pl.down ? "#ff4fa3" : pl.color, 4, "tri");
-  if (s.phase === "dark") {
+  if (s.phase === "dark" && v.ghosts) for (const g of v.ghosts) dot(g.x, g.y, P.guest, 4.5, "dot", 0.5 + 0.5 * Math.sin(t * 7 + g.x));
+  if (s.phase === "dark" && (!sonar || pinged)) {
     for (const m of s.monsters) {
       if (m.state === "popped" || m.state === "away") continue;
       const d = dist(v.me, m);
+      if (s.level === 2) {
+        dot(m.x, m.y, P.guest, 4);
+        continue;
+      }
       if (!v.radarBoost && d > range * 0.87) continue;
       // blips appear as the sweep passes and then fade
       const rel = (angleDiff(v.heading, bearing(v.me, m)) + 360) % 360;

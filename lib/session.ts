@@ -64,6 +64,8 @@ export class Session {
   flash = false;
   /** microphone loudness 0..1 (lib/mic.ts), sent to the host with the position */
   noise = 0;
+  /** how much the phone is moving, 0..1 (undefined: no motion sensor, the host goes by walking speed) */
+  motion: number | undefined = undefined;
 
   onChange: () => void = () => {};
   onEvent: (e: GameEvent) => void = () => {};
@@ -175,7 +177,7 @@ export class Session {
     }
     if (!this.state || !pid) return;
     if (m.type === "act" && m.a === "finishmap") return; // only the host opens the park
-    if (m.type === "in") applyInput(this.state, pid, m.x, m.y, m.heading, m.flash, m.z ?? 0, m.n ?? 0);
+    if (m.type === "in") applyInput(this.state, pid, m.x, m.y, m.heading, m.flash, m.z ?? 0, m.n ?? 0, m.mo);
     else if (m.type === "act") applyAction(this.state, pid, m.a, m.id);
   }
 
@@ -202,7 +204,7 @@ export class Session {
   private hostTick() {
     const s = this.state;
     if (!s) return;
-    applyInput(s, this.myId, this.pos.x, this.pos.y, this.heading, this.flash, this.pos.z, this.noise);
+    applyInput(s, this.myId, this.pos.x, this.pos.y, this.heading, this.flash, this.pos.z, this.noise, this.motion);
     // Real elapsed time (capped): browsers slow timers down, and the game clock shouldn't crawl.
     const now = performance.now();
     const dt = this.lastTickAt ? Math.min(0.5, Math.max(0.02, (now - this.lastTickAt) / 1000)) : 0.1;
@@ -255,7 +257,7 @@ export class Session {
   }
 
   private sendInput() {
-    this.client?.send({ type: "in", x: this.pos.x, y: this.pos.y, z: this.pos.z, heading: this.heading, flash: this.flash, n: this.noise });
+    this.client?.send({ type: "in", x: this.pos.x, y: this.pos.y, z: this.pos.z, heading: this.heading, flash: this.flash, n: this.noise, mo: this.motion });
   }
 
   /** The walk just finished on the host: keep it on this phone for next time. */

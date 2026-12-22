@@ -777,7 +777,7 @@ export default function Lobby(props: { mode: LobbyMode; name: string; level?: nu
             <div className="field">
               <label>PLAY FUN (LEVEL 3) LIGHTS STAY ON FOR</label>
               <Seg value={s.pace} options={(Object.keys(PACES) as PaceKey[]).map((k) => [k, PACES[k].label.split(" (")[0].toUpperCase()])} onChange={(v) => session.setSettings({ pace: v })} />
-              <p className="tiny">{PACES[s.pace].label} · then a blackout</p>
+              <p className="tiny">{PACES[s.pace].label} · how long you get to win tickets at the booths before the guests come out</p>
             </div>
             <button className="btn primary" disabled={!enabled || !gpsReady} onClick={start}>
               {!enabled ? "ENABLE SENSORS FIRST" : !gpsReady ? "WAITING FOR GPS…" : `OPEN LEVEL ${s.level ?? 0}`} <small>{lobby.length} PLAYER{lobby.length > 1 ? "S" : ""}</small>

@@ -17,13 +17,21 @@ shakes, the floor counter rolls, and they open on the next level. The Lift is th
 always get back into it to hide. Each level hands you a different device (the HUD): a yellow field unit, a diving
 sonar, a car-park handset, the FunTime staff pager and a red emergency beacon.
 
-| Level | Monster | How you get the ticket |
-| --- | --- | --- |
-| 0 · The Yellow Rooms | the **Bacteria**: tall, black, stick-thin. It only sees you when you move | find the ticket pieces by following the hum |
-| 1 · The Caves | **Crawlers**: pale clawed things that hang from the ceiling and hear you (microphone) | crystals that only glow with your flashlight OFF |
-| 2 · The Car Park | **Headlights**: lamps for eyes; your flashlight draws them in | feed coins into the pay machines |
-| 3 · Play Fun =) | the **party guests** (yellow, smiley mask, red balloon), clowns and ghosts | golden tickets in the blackouts |
-| 4 · Run For Your Life | the **Runner**: it weeps with its face in its hands until it sees you, then sprints | tickets one at a time, each on a timer |
+| Level | What gets you | How to live | How you get the tickets |
+| --- | --- | --- | --- |
+| 0 · The Yellow Rooms | the **Bacteria** feels movement | **freeze**: hold the phone dead still while it sniffs you | follow the hum to the pieces; almond water keeps you sane |
+| 1 · The Caves | **Crawlers** are blind but hear feet and voices | step softly, don't talk, move when the cave roars | lamp off to see crystals; carry them to the Lift one at a time before your **air** runs out |
+| 2 · The Car Park | **Headlights** patrol loops with long beams | stay out of the light, break their line of sight | 5 coins at a pay machine, then get the ticket through the **barrier** at the Lift |
+| 3 · Play Fun =) | **party guests** move when nobody's looking | keep them on camera; stand still when the **music stops** | win one at a booth game, find the rest in the dark |
+| 4 · Run For Your Life | the **Runner** | **don't look at it**; drop barricades behind you | follow the arrow to each ticket before its time runs out |
+
+![The five levels' screens](docs/levels.png)
+
+The top of the screen always says what to do next, with an arrow and a distance. The Lift is only on the HUD: a small
+pair of doors that shows the way back, and how long you're still safe inside.
+
+**Testing the levels without walking**: `npx tsx tests/arena.ts` has bots play every level on a made-up flat (careful
+and careless ones), `npx tsx tests/arena.ts full 10 2` plays whole runs with two players, and `MAP=tiny` uses the smallest map.
 
 The monster models are from Sketchfab (CC BY), credited in [`public/models/CREDITS.md`](public/models/CREDITS.md).
 The plan behind all of this is [`docs/PLAN.md`](docs/PLAN.md).
@@ -112,7 +120,7 @@ Move with WASD, turn with the arrow keys or by dragging, and press F for the fla
 | Peer-to-peer networking | `lib/net.ts`, `lib/session.ts` |
 | Camera, torch, compass, gyro, step detector | `lib/sensors.ts` |
 | Path-matching filter for step tracking | `lib/pdr.ts` |
-| 3D AR layer (three.js): real lit models over the camera — gold coins, batteries, golden tickets, STAFF ONLY doors, prize booths, the EXIT, dropped party poppers — with park lighting by day and your flashlight as a real spotlight (with shadows on HIGH) at night | `lib/world3d.ts` |
+| 3D AR layer (three.js): real lit models over the camera — gold coins, batteries, golden tickets, STAFF ONLY doors, prize booths, dropped party poppers, with park lighting by day and your flashlight as a real spotlight (with shadows on HIGH) at night | `lib/world3d.ts` |
 | The Party Pooper: a 3D monster built and animated in code (balloon head with a marker-drawn face, pinstriped party suit, party blower that unrolls when it hunts, head that snaps round to watch you), plus the 3D jumpscare and the title-screen peek | `lib/pooper.ts`, `lib/title3d.ts` |
 | One camera model shared by the 2D labels and the 3D layer, so labels sit on the models | `lib/camera.ts` |
 | Teammate labels, the motion tracker, particles, and the 2D fallback drawings if WebGL isn't available | `lib/render.ts` |
@@ -121,6 +129,7 @@ Move with WASD, turn with the arrow keys or by dragging, and press F for the fla
 | Sound: real CC0 recordings (music, ambience, effects) mixed with WebAudio, plus menu ambience (room tone, wind, a distant slowed-down ride, rare sounds) and UI sounds (typewriter, REC beep, VHS tape, paper) | `lib/audio.ts`, `public/sfx/` ([credits](public/sfx/CREDITS.md)) |
 | Look: CC0 textures (stained wallpaper, carpet, paper memos), camcorder overlay (film scratches, lens smudge, scanlines, colour fringing that grows as a Party Pooper gets close, tracking glitches) | `app/globals.css`, `public/tex/` ([credits](public/tex/CREDITS.md)) |
 | Party popper art (Twemoji, CC-BY 4.0) | `public/art/` ([credits](public/art/CREDITS.md)) |
+| What to do now: goal line, gauges, big prompts, rules cards, gadgets, booth games, the Lift | `components/GameHud.tsx` |
 | Screens | `components/` |
 
 Tuning values (battery length, monster speed, catch range…) are in `lib/config.ts`.

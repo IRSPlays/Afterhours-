@@ -16,7 +16,7 @@ export const POP_RESPAWN = 22;
 
 export const BATTERY_MAX = 180; // 3 minutes of light
 export const BATTERY_PICK = 60;
-export const ROOM_MAX = 45; // seconds a room will shelter you per blackout
+export const ROOM_MAX = 30; // seconds a room (or the Lift) will hide you before it wants you out; it recovers while you're away
 export const REVIVE_COST = 8;
 export const BOOTH_COST = 3;
 export const LIVES = 3;
@@ -30,9 +30,9 @@ export const PACES: Record<
   PaceKey,
   { label: string; firstLight: [number, number]; light: [number, number]; dark: [number, number]; flicker: number }
 > = {
-  quick: { label: "Quick test (1 min)", firstLight: [55, 75], light: [40, 55], dark: [90, 110], flicker: 10 },
-  normal: { label: "Normal (5–7 min)", firstLight: [300, 420], light: [120, 180], dark: [180, 220], flicker: 15 },
-  long: { label: "Long (7–9 min)", firstLight: [420, 540], light: [180, 240], dark: [200, 260], flicker: 15 },
+  quick: { label: "Quick", firstLight: [25, 32], light: [20, 26], dark: [60, 75], flicker: 6 },
+  normal: { label: "Normal", firstLight: [45, 60], light: [35, 45], dark: [80, 100], flicker: 8 },
+  long: { label: "Long", firstLight: [80, 100], light: [55, 70], dark: [110, 140], flicker: 10 },
 };
 
 export type MoveMode = "ar" | "steps" | "gps" | "joystick";
