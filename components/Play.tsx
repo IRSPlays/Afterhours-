@@ -145,7 +145,7 @@ function promptOf(s: GameState, me: Player, moving: number): PromptInfo | null {
     if (s.monsters.some((m) => m.state === "hunt" && m.target === me.id && dist(m, me) < 5)) return { title: "SHHH", sub: "Stop. Don't speak. Let it lose you.", tone: "bad", bad: me.loud ?? 0 };
   } else if (L.rule === "machines") {
     if (s.monsters.some((m) => m.state === "hunt" && m.target === me.id)) return { title: "GET OUT OF SIGHT", sub: "Round a corner, or into another room.", tone: "bad" };
-    if ((me.expose ?? 0) > 0.35) return { title: "IN THE LIGHT", sub: "Step back. Now.", tone: "warn" };
+    if ((me.expose ?? 0) > 0.35) return { title: "IT SEES YOU", sub: "Step out of its stare. Now.", tone: "warn" };
   } else if (L.rule === "party") {
     if (s.ev?.kind === "statues") return { title: "DON'T MOVE", sub: moving > STILL ? "They can see you moving." : "Not until the music comes back.", tone: "bad", left: clamp(left / 5, 0, 1), bad: moving };
     if (s.ev?.kind === "music") return { title: "MUSICAL STATUES", sub: "Get ready to stand still.", tone: "warn", left: clamp(left / 7, 0, 1) };
@@ -464,7 +464,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
 
   const toast = useCallback((text: string, color?: string) => {
     const id = ++uid;
-    setToasts((ts) => [...ts.slice(-3), { id, text, color }]);
+    setToasts((ts) => [...ts.filter((t) => t.text !== text).slice(-3), { id, text, color }]);
     setTimeout(() => setToasts((ts) => ts.filter((t) => t.id !== id)), 2900);
   }, []);
   const toastRef = useRef(toast);
@@ -714,7 +714,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           }
           break;
         case "spotted":
-          sound.horn();
+          sound.cackle();
           if (mine) vibrate([300, 60, 300]);
           else toast(`${who} HAS BEEN SPOTTED`, "#ffb347");
           break;
@@ -1179,7 +1179,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           T.note = now + 0.28 + (nearest.d / hear) * 0.45;
         } else {
           sound.presence(nearest.kind, pan, vol * 1.6);
-          T.note = now + (nearest.kind === "runner" ? 0.5 : nearest.kind === "headlights" ? 0.85 : 1.1) + (nearest.d / hear) * 1.2;
+          T.note = now + (nearest.kind === "runner" ? 0.5 : nearest.kind === "smiler" ? 0.85 : 1.1) + (nearest.d / hear) * 1.2;
         }
       }
       // something close that you can't see: it breathes on the side it's on

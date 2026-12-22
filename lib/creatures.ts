@@ -2,11 +2,11 @@
 //
 //  Bacteria   (Level 0)  bacteria.glb: a tall, black, stick-thin thing that walks in fits and twitches
 //  Crawler    (Level 1)  crawler.glb: a pale clawed thing that hunches, hangs from the ceiling and drops
-//  Headlights (Level 2)  built here in code: a hunched black body on stilt legs with two lamps for eyes
+//  Smiler     (Level 2)  smiler.glb: eyes and teeth in the dark, moved by code (Smiler below)
 //  Guests     (Level 3)  partygoer.glb: yellow party guests with a red balloon (the clown is a red one)
 //  Runner     (Level 4)  runner.glb: pale and gaunt; it weeps with its face in its hands, then it sprints
 //
-// The four models are skinned glTFs with their own animations (see public/models/CREDITS.md). Each loads in
+// The other four models are skinned glTFs with their own animations (see public/models/CREDITS.md). Each loads in
 // the background the first time it's needed; until then that monster is a dark stand-in shape, so the game
 // never waits for a download.
 import * as THREE from "three";
@@ -179,11 +179,11 @@ export function loadModel(file: string, cb?: () => void) {
 
 /** The model files the monsters of a level need. */
 export function modelFiles(kinds: string[]) {
-  return [...new Set(kinds.filter(isModelKind).map((k) => SPECS[k].file))];
+  return [...new Set(kinds.filter(isModelKind).map((k) => SPECS[k].file)), ...(kinds.includes("smiler") ? ["smiler"] : [])];
 }
 
 /** Every model file there is. */
-export const ALL_MODEL_FILES = [...new Set(Object.values(SPECS).map((s) => s.file))];
+export const ALL_MODEL_FILES = [...new Set(Object.values(SPECS).map((s) => s.file)), "smiler"];
 
 // each kind's materials: cloned once from the model's, then changed
 const kindMats = new Map<string, Map<THREE.Material, THREE.Material>>();
@@ -206,6 +206,8 @@ function matFor(kind: ModelKind, m: THREE.Material) {
 const standMat = new Map<string, THREE.Material>();
 
 const CEIL = 2.4;
+/** how high a Smiler's face hangs */
+const SMILE_Y = 1.55;
 
 /** A monster made from one of the models. */
 export class ModelCreature implements Creature {
@@ -378,7 +380,7 @@ export class ModelCreature implements Creature {
 
 /** The face height above the floor of a monster kind (to put its face right at the lens in a jumpscare). */
 export function faceHeight(kind: string) {
-  return isModelKind(kind) ? SPECS[kind].face : kind === "headlights" ? 1.0 : 2.1;
+  return isModelKind(kind) ? SPECS[kind].face : kind === "smiler" ? SMILE_Y : 2.1;
 }
 
 // ------------------------------------------------------------------ built-in-code creatures: shared kit
@@ -414,105 +416,156 @@ function joint(parent: THREE.Object3D, x: number, y: number, z: number) {
 }
 
 
-// ------------------------------------------------------------------ the Headlights (Level 2)
+// ------------------------------------------------------------------ the Smilers (Level 2)
 
-export class Headlights implements Creature {
+/** The parts of smiler.glb: a grin in two rows of teeth, two eyes, two pupils, and nothing else. */
+const SMILE = { bottom: "Object_7", eyeL: "Object_9", pupL: "Object_10", eyeR: "Object_12", pupR: "Object_13", top: "Object_15" } as const;
+type SmilePart = keyof typeof SMILE;
+const SMILE_W = 0.95; // metres across
+
+/**
+ * A Smiler: eyes and teeth glowing in a patch of dark that comes along with it. The model has no body, and
+ * neither does this: from behind there's only the dark. So if you can see the smile, it can see you.
+ */
+export class Smiler implements Creature {
   root = new THREE.Group();
-  private body = new THREE.Group();
-  private head = new THREE.Group();
-  private legs: { hip: THREE.Group; knee: THREE.Group; ph: number }[] = [];
-  private beams: THREE.Mesh[] = [];
-  private glares: THREE.Sprite[] = [];
-  private meshes: THREE.Mesh[] = [];
-  private walk = 0;
+  private face = new THREE.Group();
+  private parts: Partial<Record<SmilePart, THREE.Group>> = {};
+  private glow: THREE.Sprite;
+  private stare: THREE.Mesh;
+  private jaw = 0;
+  private blinkAt = 0;
   private seed: number;
 
   constructor(seed: number) {
     this.seed = seed;
-    const hide = M("hlHide", () => new THREE.MeshStandardMaterial({ color: "#0b0a0a", roughness: 0.35, metalness: 0.4 }));
-    const leg = M("hlLeg", () => new THREE.MeshStandardMaterial({ color: "#1a1716", roughness: 0.6 }));
-    const lamp = M("hlLamp", () => new THREE.MeshBasicMaterial({ color: "#fff3cf" }));
-    const chrome = M("hlChrome", () => new THREE.MeshStandardMaterial({ color: "#c9c9c9", metalness: 1, roughness: 0.2 }));
-    const beamMat = M("hlBeam", () => new THREE.MeshBasicMaterial({ color: "#ffe7b0", transparent: true, opacity: 0.09, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-    const glareMat = M("hlGlare", () => new THREE.SpriteMaterial({ map: glareTex(), color: "#fff1c8", transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-    this.root.add(this.body);
-    this.body.position.y = 1.15;
-    // a hunched, glossy body like a car's bonnet that grew a spine
-    const torso = new THREE.Mesh(G("hlTorso", () => new THREE.SphereGeometry(0.5, 16, 12)), hide);
-    torso.scale.set(0.85, 0.6, 1.4);
-    this.body.add(torso);
-    const hump = new THREE.Mesh(G("hlHump", () => new THREE.SphereGeometry(0.35, 12, 10)), hide);
-    hump.position.set(0, 0.28, -0.15);
-    hump.scale.set(1, 0.8, 1.3);
-    this.body.add(hump);
-    // the face: a wide front with a chrome grille and two lamps
-    this.head.position.set(0, -0.05, 0.62);
-    this.body.add(this.head);
-    const face = new THREE.Mesh(G("hlFace", () => new THREE.BoxGeometry(0.75, 0.32, 0.25)), hide);
-    this.head.add(face);
-    const grille = new THREE.Mesh(G("hlGrille", () => new THREE.BoxGeometry(0.36, 0.1, 0.02)), chrome);
-    grille.position.set(0, -0.07, 0.13);
-    this.head.add(grille);
-    for (const x of [-0.25, 0.25]) {
-      const ring = new THREE.Mesh(G("hlRing", () => new THREE.TorusGeometry(0.085, 0.018, 6, 16)), chrome);
-      ring.position.set(x, 0.04, 0.13);
-      const disc = new THREE.Mesh(G("hlDisc", () => new THREE.CircleGeometry(0.08, 16)), lamp);
-      disc.position.set(x, 0.04, 0.131);
-      this.head.add(ring, disc);
-      // the beam: a long faint cone of light out in front (additive, no real light: the light set never changes)
-      const beam = new THREE.Mesh(G("hlBeamCone", () => new THREE.ConeGeometry(0.9, 6, 16, 1, true).translate(0, -3, 0).rotateX(-Math.PI / 2)), beamMat);
-      beam.position.set(x, 0.04, 0.13);
-      this.head.add(beam);
-      this.beams.push(beam);
-      const glare = new THREE.Sprite(glareMat);
-      glare.position.set(x, 0.04, 0.2);
-      glare.scale.setScalar(0.6);
-      this.head.add(glare);
-      this.glares.push(glare);
+    this.root.add(this.face);
+    this.face.position.set(0, SMILE_Y, 0.2);
+    // the dark it lives in: a soft black cloud round the face, thinning out towards the floor
+    const dark = M("smDark", () => new THREE.SpriteMaterial({ map: darkTex(), color: "#000000", transparent: true, depthWrite: false, fog: false }));
+    for (const [y, w, h] of [[1.5, 1.9, 1.7], [0.95, 1.5, 2.1]]) {
+      const d = new THREE.Sprite(dark);
+      d.position.y = y;
+      d.scale.set(w, h, 1);
+      d.renderOrder = -1;
+      this.root.add(d);
     }
-    // four long stilt legs, bent like an insect's
-    const P: [number, number, number][] = [[-0.35, 0.45, 0], [0.35, 0.45, Math.PI], [-0.35, -0.45, Math.PI], [0.35, -0.45, 0]];
-    for (const [x, z, ph] of P) {
-      const hip = joint(this.body, x, -0.1, z);
-      hip.add(seg(0.04, 0.7, leg));
-      const knee = joint(hip, 0, -0.7, 0);
-      knee.add(seg(0.03, 0.75, leg));
-      hip.rotation.z = x < 0 ? -0.6 : 0.6;
-      this.legs.push({ hip, knee, ph });
+    this.glow = new THREE.Sprite(M("smGlow", () => new THREE.SpriteMaterial({ map: glareTex(), color: "#dfe8ff", transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })));
+    this.glow.position.set(0, 0, 0.12);
+    this.face.add(this.glow);
+    // what it's looking at: the light of its own eyes, faint (additive, no real light: the light set never changes)
+    this.stare = new THREE.Mesh(
+      G("smStare", () => new THREE.ConeGeometry(1.7, 5.5, 20, 1, true).translate(0, -2.75, 0).rotateX(-Math.PI / 2)),
+      M("smStareM", () => new THREE.MeshBasicMaterial({ color: "#c8d6ff", transparent: true, opacity: 0.05, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })),
+    );
+    this.stare.rotation.x = 0.14;
+    this.face.add(this.stare);
+    if (loaded.has("smiler")) this.build();
+    else loadModel("smiler", () => this.build());
+  }
+
+  private build() {
+    const g = loaded.get("smiler");
+    if (!g || this.parts.top) return;
+    const white = M("smWhite", () => new THREE.MeshBasicMaterial({ color: "#ffffff", toneMapped: false, fog: false, transparent: true, side: THREE.DoubleSide }));
+    const black = M("smBlack", () => new THREE.MeshBasicMaterial({ color: "#000000", fog: false, transparent: true, side: THREE.DoubleSide }));
+    const src = (k: SmilePart) => (g.scene.getObjectByName(SMILE[k]) as THREE.Mesh | undefined)?.geometry;
+    // the whole face's box, to centre and size every part the same way (the model looks along +x)
+    const box = new THREE.Box3();
+    for (const k of Object.keys(SMILE) as SmilePart[]) {
+      const geo = src(k);
+      if (!geo) return;
+      geo.computeBoundingBox();
+      box.union(geo.boundingBox!);
     }
-    this.root.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m.isMesh && m.material !== beamMat && m.material !== lamp) this.meshes.push(m);
-    });
+    const c = box.getCenter(new THREE.Vector3()), scale = SMILE_W / (box.max.z - box.min.z);
+    for (const k of Object.keys(SMILE) as SmilePart[]) {
+      const geo = G(`sm_${k}`, () => {
+        const out = new THREE.BufferGeometry();
+        const from = src(k)!;
+        out.setAttribute("position", from.getAttribute("position").clone());
+        out.setIndex(from.index);
+        return out.translate(-c.x, -c.y, -c.z).scale(scale, scale, scale).rotateY(-Math.PI / 2);
+      });
+      geo.computeBoundingBox();
+      const mid = geo.boundingBox!.getCenter(new THREE.Vector3());
+      // each part turns and stretches about its own middle
+      const hold = new THREE.Group();
+      hold.position.copy(mid);
+      hold.userData.y = mid.y;
+      hold.userData.x = mid.x;
+      const mesh = new THREE.Mesh(geo, k === "pupL" || k === "pupR" ? black : white);
+      mesh.position.copy(mid).negate();
+      mesh.renderOrder = 1; // after its own dark, which would otherwise swallow the corners of the grin
+      hold.add(mesh);
+      this.face.add(hold);
+      this.parts[k] = hold;
+    }
   }
 
   pose(o: CreaturePose) {
-    const speed = o.moving ? (o.hunting ? 8 : 4.5) : 0;
-    this.walk += o.dt * speed;
-    for (const l of this.legs) {
-      const s = Math.sin(this.walk + l.ph);
-      l.hip.rotation.x = s * 0.45;
-      l.knee.rotation.z = (l.hip.rotation.z < 0 ? 1 : -1) * (1.2 + Math.max(0, s) * 0.3);
+    const t = o.t + this.seed * 1.7;
+    // it doesn't walk: it hangs there and drifts
+    this.face.position.y = SMILE_Y + Math.sin(t * 1.1) * 0.04;
+    this.face.position.x = Math.sin(t * 0.7) * 0.03;
+    this.face.rotation.z = Math.sin(t * 0.45) * 0.09 + (o.hunting ? Math.sin(t * 23) * 0.02 : 0);
+    const look = Math.max(-0.5, Math.min(0.5, o.look));
+    this.face.rotation.y = look * o.notice;
+    // from behind there is no face
+    const front = Math.cos(o.look) > -0.05;
+    const P = this.parts;
+    // the jaw drops as it comes for you
+    const want = o.grab > 0 ? 1 : o.hunting ? 0.55 + Math.sin(t * 9) * 0.12 : 0.04 + Math.max(0, Math.sin(t * 0.6)) * 0.08;
+    this.jaw += (want - this.jaw) * Math.min(1, o.dt * 7);
+    if (o.t > this.blinkAt + 0.13) this.blinkAt = o.t + 1.5 + Math.random() * 5;
+    const shut = o.t > this.blinkAt && !o.hunting;
+    if (P.top && P.bottom) {
+      P.top.position.y = P.top.userData.y + this.jaw * 0.04;
+      P.bottom.position.y = P.bottom.userData.y - this.jaw * 0.17;
+      P.bottom.scale.y = 1 + this.jaw * 0.25;
+      for (const [eye, pup] of [[P.eyeL!, P.pupL!], [P.eyeR!, P.pupR!]]) {
+        eye.position.y = eye.userData.y + this.jaw * 0.07;
+        eye.scale.set(1 + this.jaw * 0.12, shut ? 0.06 : 1 + this.jaw * 0.2, 1);
+        // tiny pupils that never leave you
+        pup.position.y = pup.userData.y + this.jaw * 0.07;
+        pup.position.x = pup.userData.x + look * 0.045;
+        pup.scale.setScalar(o.hunting ? 0.55 : 1);
+        pup.visible = front && !shut;
+      }
+      for (const k of ["top", "bottom", "eyeL", "eyeR"] as const) P[k]!.visible = front;
     }
-    this.body.position.y = 1.0 + Math.sin(this.walk * 2) * 0.03;
-    this.body.rotation.z = Math.sin(this.walk) * 0.04;
-    this.head.rotation.y = Math.max(-0.8, Math.min(0.8, o.look)) * o.notice;
-    // high beams when it's hunting; the lamps sputter now and then
-    const sputter = Math.random() < 0.03 ? 0.2 : 1;
-    const hi = (o.hunting ? 1.6 : 1) * sputter;
-    for (const b of this.beams) b.scale.set(hi, hi, o.hunting ? 1.4 : 1);
-    // the glare blooms when it faces you
-    const facing = Math.max(0, Math.cos(o.look));
-    for (const g of this.glares) g.scale.setScalar((0.35 + facing * 1.2 * hi) * (1 + o.grab));
+    this.glow.visible = front;
+    this.glow.scale.setScalar((1.25 + Math.sin(t * 2.3) * 0.06) * (o.hunting ? 1.5 : 1));
+    const s = o.hunting ? 1.25 : 1;
+    this.stare.scale.set(s, s, s);
   }
 
-  setShadows(on: boolean) {
-    for (const m of this.meshes) m.castShadow = on;
+  // it casts no shadow: it is one
+  setShadows() {}
+
+  headAt(out: THREE.Vector3) {
+    return out.copy(this.face.position);
   }
 
   dispose() {
     this.root.removeFromParent();
   }
+}
+
+let darkT: THREE.CanvasTexture | null = null;
+function darkTex() {
+  if (darkT) return darkT;
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const x = c.getContext("2d")!;
+  const g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, "rgba(255,255,255,0.97)");
+  g.addColorStop(0.45, "rgba(255,255,255,0.88)");
+  g.addColorStop(0.75, "rgba(255,255,255,0.35)");
+  g.addColorStop(1, "rgba(255,255,255,0)");
+  x.fillStyle = g;
+  x.fillRect(0, 0, 128, 128);
+  return (darkT = new THREE.CanvasTexture(c));
 }
 
 let glare: THREE.CanvasTexture | null = null;
@@ -523,14 +576,11 @@ function glareTex() {
   const x = c.getContext("2d")!;
   const g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
   g.addColorStop(0, "rgba(255,255,255,1)");
-  g.addColorStop(0.15, "rgba(255,240,200,0.8)");
-  g.addColorStop(0.5, "rgba(255,200,120,0.15)");
+  g.addColorStop(0.15, "rgba(255,255,255,0.55)");
+  g.addColorStop(0.5, "rgba(255,255,255,0.14)");
   g.addColorStop(1, "rgba(0,0,0,0)");
   x.fillStyle = g;
   x.fillRect(0, 0, 128, 128);
-  // a horizontal streak, like a lens flare
-  x.fillStyle = "rgba(255,240,210,0.5)";
-  x.fillRect(0, 62, 128, 4);
   glare = new THREE.CanvasTexture(c);
   return glare;
 }
@@ -538,6 +588,6 @@ function glareTex() {
 /** Make the right creature for a monster kind (ghosts are made elsewhere). */
 export function makeCreature(kind: MonsterKind, seed: number): Creature | null {
   if (isModelKind(kind)) return new ModelCreature(kind, seed);
-  if (kind === "headlights") return new Headlights(seed);
+  if (kind === "smiler") return new Smiler(seed);
   return null;
 }

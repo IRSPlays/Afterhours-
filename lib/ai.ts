@@ -4,7 +4,7 @@
 // Senses
 //   sight    needs a clear line: the walked map says where the walls are (anything nobody walked)
 //   hearing  footsteps (walking speed), real voices (the players' microphones), lures; goes through walls
-//   special  the Bacteria only sees movement, the Headlights see light from far, Crawlers wait on the ceiling
+//   special  the Bacteria only sees movement, the Smilers love light and stare down long lines, Crawlers wait on the ceiling
 // States
 //   roam → investigate (heard something: goes there) → hunt (sees you) → search (looks around where it
 //   lost you) → roam. A director paces it all: it calls a monster off after a long chase, and sends one
@@ -226,7 +226,7 @@ export function onCamera(p: Player, at: Vec & { z?: number }, range: number, hal
   return d < range && Math.abs(angleDiff(p.heading, bearing(p, at))) < half + 25 / Math.max(d, 1) && walls.see(p, at);
 }
 
-/** The headlights' beam: length in metres and half-angle in degrees. */
+/** How far a Smiler sees: length in metres and half-angle in degrees. */
 export const beamOf = (s: GameState) => ({ len: s.settings.space === "house" ? 7.5 : 22 * Math.max(0.4, tune(s.settings).k), half: 24 });
 
 /** Someone gets hurt: they lose a life, drop what they carry, and get a few seconds to get away. */
@@ -279,7 +279,7 @@ function travel(s: GameState, m: Monster, goal: Vec, speed: number, T: Tune, dt:
 /** Off to somewhere out of sight (after a catch, a pop, or when the director calls it off). */
 export function vanish(s: GameState, m: Monster, minD: number) {
   const p = hiddenSpot(s, Object.values(s.players), minD);
-  Object.assign(m, { ...p, state: m.kind === "crawler" ? "ceiling" : m.kind === "headlights" ? "patrol" : "roam", grab: 0, lit: 0, target: null, timer: 25, lt: -99 });
+  Object.assign(m, { ...p, state: m.kind === "crawler" ? "ceiling" : m.kind === "smiler" ? "patrol" : "roam", grab: 0, lit: 0, target: null, timer: 25, lt: -99 });
   randomRoam(s, m, tune(s.settings));
   forgetRoute(m.id);
   const L = loops.get(m.id);
@@ -406,7 +406,7 @@ function stepBacteria(s: GameState, m: Monster, dt: number, emit: Emit, T: Tune,
   tryCatch(s, m, T, S, dt, emit);
 }
 
-// ------------------------------------------------------------------ Level 2: the Headlights
+// ------------------------------------------------------------------ Level 2: the Smilers
 
 const nearestCorner = (pts: Vec[], at: Vec) => pts.reduce((b, p, i) => (dist(p, at) < dist(pts[b], at) ? i : b), 0);
 
@@ -439,8 +439,8 @@ function buildLoop(s: GameState, k: number): Vec[] {
  * Cars. They drive the same loop over and over, looking only where their beams point. Stay in a beam and
  * they spot you (Player.expose fills up in lib/sim.ts). A flashlight pulls the nearest one over to look.
  */
-function stepHeadlights(s: GameState, m: Monster, dt: number, emit: Emit, T: Tune, S: number) {
-  const P = MONSTER_PROPS.headlights;
+function stepSmiler(s: GameState, m: Monster, dt: number, emit: Emit, T: Tune, S: number) {
+  const P = MONSTER_PROPS.smiler;
   const players = Object.values(s.players);
   const hunt = (P.hunt + anger(s)) * T.speed;
   const B = beamOf(s);
@@ -491,7 +491,7 @@ function stepHeadlights(s: GameState, m: Monster, dt: number, emit: Emit, T: Tun
     }
   } else {
     const torch = players.filter((p) => p.flash && fair(s, p) && dist(p, m) < (11 * S) / 0.55).sort((a, b) => dist(a, m) - dist(b, m))[0];
-    const closest = torch && s.monsters.every((o) => o === m || o.kind !== "headlights" || dist(o, torch) >= dist(m, torch));
+    const closest = torch && s.monsters.every((o) => o === m || o.kind !== "smiler" || dist(o, torch) >= dist(m, torch));
     if (torch && closest) Object.assign(m, { state: "investigate", lx: torch.x, ly: torch.y, lt: s.t });
     if (m.state === "investigate" && s.t - (m.lt ?? 0) < 9 && dist(m, { x: m.lx!, y: m.ly! }) > 1) {
       goal = { x: m.lx!, y: m.ly! };
@@ -520,7 +520,7 @@ export function stepMonster(s: GameState, m: Monster, dt: number, emit: Emit) {
     return;
   }
   if (m.kind === "bacteria") return stepBacteria(s, m, dt, emit, T, S);
-  if (m.kind === "headlights") return stepHeadlights(s, m, dt, emit, T, S);
+  if (m.kind === "smiler") return stepSmiler(s, m, dt, emit, T, S);
   const mad = (m.rageUntil ?? 0) > s.t;
 
   // ---- Level 4: a barricade in the way has to be broken down first

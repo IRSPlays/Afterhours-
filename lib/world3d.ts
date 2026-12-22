@@ -14,7 +14,7 @@ import { GRAB_TIME, LIGHT_CONE, POP_TIME, scaleOf } from "./config";
 import type { CamBasis } from "./camera";
 import { poseOf, type DepthFrame } from "./camdepth";
 import type { GameState, MonsterKind } from "./types";
-import { ALL_MODEL_FILES, faceHeight, loadModel, makeCreature, resetCreatureKit, Headlights, ModelCreature, type Creature, type ModelKind } from "./creatures";
+import { ALL_MODEL_FILES, faceHeight, loadModel, makeCreature, resetCreatureKit, Smiler, ModelCreature, type Creature, type ModelKind } from "./creatures";
 import { levelOf } from "./levels";
 import { Pooper, pooperKit } from "./pooper";
 import { perf, RES_K } from "./perf";
@@ -444,14 +444,14 @@ export class World3D {
   private warmUp() {
     const warm = new THREE.Group();
     const p = new Pooper("#ff4fa3", 1, this.low);
-    const lamps = new Headlights(2), stand = new ModelCreature("bacteria", 3);
+    const lamps = new Smiler(2), stand = new ModelCreature("bacteria", 3);
     warm.add(p.root, this.makeBattery(), this.makeTicket(), this.makeDoor(), this.makeBooth(), this.makePopper(), this.makePiece(), this.makeCrystal(), this.makeMachine(), this.makeWater(), this.makeAir(), this.makeBarricade(), lamps.root, stand.root);
     // the monster models load in the background: build each one's shaders out of sight as soon as it's here
     const kindsOf: Record<string, ModelKind[]> = { bacteria: ["bacteria"], crawler: ["crawler"], runner: ["runner"], partygoer: ["guest", "clown"] };
     for (const file of ALL_MODEL_FILES)
       loadModel(file, () => {
         if (this.disposed) return;
-        const made = (kindsOf[file] ?? []).map((k, i) => new ModelCreature(k, i + 1));
+        const made: Creature[] = file === "smiler" ? [new Smiler(1)] : (kindsOf[file] ?? []).map((k, i) => new ModelCreature(k, i + 1));
         const g = new THREE.Group();
         made.forEach((c) => g.add(c.root));
         g.visible = false;
@@ -998,7 +998,7 @@ export class World3D {
         e.px = x;
         e.py = z;
         const root = e.p.root;
-        root.visible = true;
+        root.visible = !(F.jump && t - F.jump.at < 1.6); // (nobody else in a jumpscare)
         root.position.set(x, at.z ?? 0, z);
         const toCam = Math.atan2(-x, -z);
         const hunting = mo.state === "hunt";
@@ -1020,7 +1020,7 @@ export class World3D {
           lit: Math.min(1, mo.lit / POP_TIME),
           grab: Math.min(1, mo.grab / GRAB_TIME),
           look,
-          notice: hunting || mo.state === "sniff" ? 1 : d < 9 && mo.kind !== "headlights" ? 1 : d < 16 && mo.kind !== "headlights" ? 0.5 : 0,
+          notice: hunting || mo.state === "sniff" ? 1 : d < 9 && mo.kind !== "smiler" ? 1 : d < 16 && mo.kind !== "smiler" ? 0.5 : 0,
           state: mo.state,
         });
       }
@@ -1064,7 +1064,7 @@ export class World3D {
       const fade = je < 0.9 ? 1 : Math.max(0, 1 - (je - 0.9) / 0.7);
       // each one's face height above the floor: its face ends up ~0.5 m in front of the lens
       const faceY = faceHeight(kind);
-      const back = kind === "headlights" ? 1.3 : kind === "crawler" ? 1.05 : 0.95;
+      const back = kind === "smiler" ? 0.9 : kind === "crawler" ? 1.05 : 0.95;
       const distM = back + 2.4 * Math.pow(1 - grow, 3);
       const shake = (1 - grow * 0.4) * 0.03;
       this.jumpP.root.rotation.set(0, 0, 0);
@@ -1076,7 +1076,7 @@ export class World3D {
       const head = this.jumpP.headAt?.(this.jumpV);
       const hx = head ? head.x : 0, hy = head ? head.y : faceY, hz = head ? head.z : 0;
       const sx = (Math.random() - 0.5) * shake, sy = (Math.random() - 0.5) * shake;
-      this.jumpP.root.position.set(sx - hx, sy - hy, -(head ? distM - back + 0.55 : distM) - hz);
+      this.jumpP.root.position.set(sx - hx, sy - hy, -(head ? distM - back + (kind === "smiler" ? 1 : 0.55) : distM) - hz);
       this.jumpVeil.visible = fade > 0.02;
       this.jumpLight.intensity = (2.2 + Math.random() * 1.6) * fade;
       const veil = this.jumpVeil.material as THREE.MeshBasicMaterial;

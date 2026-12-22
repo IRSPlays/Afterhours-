@@ -155,6 +155,7 @@ Each level gets its own **core action**, **threat**, **way to win**, **pressure*
 - [x] L4. Run: don't-look rage, timed tickets, barricades, bait swap, ending with times per level
 - [x] The play HUD: goal line with arrow, level gauge, one big prompt, rules card per level, gadget button. The Lift is a HUD element only (never drawn in 3D)
 - [x] tests/arena.ts: bots play every level and whole runs, to check each can be won, is dangerous and never jams
+- [x] Level 2 is haunted by Smilers now (Backrooms Entity 3: eyes and teeth in the dark, drawn to light), not the Headlights. Same patrol and stealth rules; their beam is what they can see
 - [ ] X. Real A53 test; tune difficulty with real players (the bots only show it's possible, not that it's fun)
 
 ---

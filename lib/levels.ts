@@ -123,21 +123,21 @@ export const LEVELS: LevelDef[] = [
     ticket: "TICKET",
     rule: "machines",
     cycle: false,
-    monsters: ["headlights", "headlights", "headlights"],
+    monsters: ["smiler", "smiler", "smiler"],
     lure: "CAR ALARM",
     intro: {
       tag: "LEVEL 2",
       title: "THE CAR PARK",
-      sub: "Concrete and orange light. The last ticket holders never found their cars.",
+      sub: "Concrete and orange light. Something down here is always smiling.",
     },
-    rules: [["◎", "5 COINS buy a ticket at a pay machine. Then walk it back to the Lift."], ["◁", "STAY OUT OF THE BEAMS. They drive the same loops, over and over. Learn them."], ["▮", "THE BARRIER at the Lift opens and shuts. With a ticket in your hand, you wait out in the open."]],
-    foe: "HEADLIGHTS",
+    rules: [["◎", "5 COINS buy a ticket at a pay machine. Then walk it back to the Lift."], ["=)", "IF YOU CAN SEE THE SMILE, IT CAN SEE YOU. Get out of sight. They drift round the same loops: learn them."], ["▮", "TORCH OFF. Smilers love light. And with a ticket in your hand, the Lift's BARRIER opens and shuts."]],
+    foe: "SMILERS",
     hides: true,
     gauge: "SPOTTED",
     pa: "PLEASE PAY BEFORE RETURNING TO YOUR VEHICLE",
     scrawl: "lights off",
     theme: { tint: "#c26a1c", tintA: 0.3, sky: "#a0571a", ground: "#2a1a0a", fog: "#3a2410", glow: "#ffb347", css: "lvl2" },
-    gui: { device: "PARK·N·PAY ATTENDANT", owner: "BAY", rows: ["COINS", "PAID", "LIVES", "TORCH"], light: "TORCH", lightOn: "TORCH ON", screen: "255,150,40", burn: "P2", note: "feed the\nmachines", noteDark: "light OFF.\nstay out of\nthe beams" },
+    gui: { device: "PARK·N·PAY ATTENDANT", owner: "BAY", rows: ["COINS", "PAID", "LIVES", "TORCH"], light: "TORCH", lightOn: "TORCH ON", screen: "255,150,40", burn: "P2", note: "feed the\nmachines", noteDark: "torch OFF.\nthey love\nthe light" },
   },
   {
     n: 3,
@@ -221,7 +221,7 @@ export const MONSTER_PROPS: Record<MonsterKind, MonsterProps> = {
   ghost: { ...base, popTime: 1.6, hunt: 0.7, phase: true },
   bacteria: { ...base, popTime: 0, hunt: 1.25, roam: 0.6, ears: 0.6 },
   crawler: { ...base, popTime: 2.6, hunt: 1.65, roam: 0.4, ears: 2.2, blind: true },
-  headlights: { ...base, popTime: 0, hunt: 1.95, roam: 1.2, ears: 0.8 },
+  smiler: { ...base, popTime: 0, hunt: 1.95, roam: 1.2, ears: 0.8 },
   runner: { ...base, popTime: 0, lightSlow: 0.35, hunt: 0.95, roam: 0.95, relentless: true },
 };
 
@@ -232,6 +232,6 @@ export const KIND_NAMES: Record<MonsterKind, string[]> = {
   ghost: ["THE GHOST", "THE WHITE SHEET", "THE GREY LADY", "THE LITTLE GHOST", "THE SHADE"],
   bacteria: ["THE BACTERIA", "THE TALL ONE", "THE TWITCH", "THE STAIN", "THE STRETCH"],
   crawler: ["THE CRAWLER", "THE HANGER", "THE DRIP", "THE PALE ONE", "THE CEILING"],
-  headlights: ["THE HEADLIGHTS", "HIGH BEAM", "THE IDLER", "THE DRIVER", "LOW BEAM"],
+  smiler: ["THE SMILER", "THE WIDE ONE", "TOO MANY TEETH", "THE GRIN", "OLD PEARLY"],
   runner: ["THE RUNNER", "THE OTHER RUNNER", "THE SMILE", "THE CHASER", "THE LONG LEGS"],
 };

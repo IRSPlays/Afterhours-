@@ -105,7 +105,7 @@ function PeekingGuest() {
 const FLOORS = [
   { who: "THE BACTERIA", how: "It only sees you move. Follow the hum to the ticket pieces." },
   { who: "THE CRAWLERS", how: "They hang from the ceiling and hear you. Crystals glow with your light OFF." },
-  { who: "THE HEADLIGHTS", how: "Your torch draws them in. Feed coins to the pay machines." },
+  { who: "THE SMILERS", how: "If you can see the smile, it can see you. Feed coins to the pay machines." },
   { who: "THE PARTY GUESTS", how: "Smiley masks, clowns and ghosts. Golden tickets in the blackouts." },
   { who: "THE RUNNER", how: "It weeps until it sees you. One ticket at a time, on a timer." },
 ];

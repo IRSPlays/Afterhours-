@@ -210,7 +210,7 @@ function startDark(s: GameState) {
     const p = s.crumbs.length ? hiddenSpot(s, avoid, 7 * (s.settings.space === "house" ? 1 : T.k / 0.55)) : edgeSpot(s.settings.radius, avoid);
     const w = s.crumbs.length ? crumbSpot(s.crumbs, [p]) : { x: p.x * 0.3, y: p.y * 0.3 };
     const ceiling = m.kind === "crawler" && Math.random() < 0.6;
-    Object.assign(m, { ...p, state: ceiling ? "ceiling" : m.kind === "headlights" ? "patrol" : "roam", rageUntil: 0, watched: false, target: null, lit: 0, grab: 0, wx: w.x, wy: w.y, timer: 25, lt: -99 });
+    Object.assign(m, { ...p, state: ceiling ? "ceiling" : m.kind === "smiler" ? "patrol" : "roam", rageUntil: 0, watched: false, target: null, lit: 0, grab: 0, wx: w.x, wy: w.y, timer: 25, lt: -99 });
     avoid.push(p);
   }
   for (const p of Object.values(s.players)) {
@@ -240,7 +240,7 @@ function startDark(s: GameState) {
     put("crystal", remaining + 1, "cr");
     text = "Lamp OFF. Look for the glow. Not a sound.";
   } else if (L.rule === "machines") {
-    text = `${PAY_COST} coins buy a ticket · stay out of the beams`;
+    text = `${PAY_COST} coins buy a ticket · if you see a smile, hide`;
   } else if (L.rule === "relay") {
     spawnRelay(s);
     text = "Follow the arrow. Don't look back.";

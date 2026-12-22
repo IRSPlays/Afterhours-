@@ -560,9 +560,10 @@ export class Sound {
     this.burst(0.35, { freq: 400, vol: 0.4 });
     if (!this.play("slam", { vol: 0.8, rate: 0.9, delay: 0.25 })) this.boom(0.5, 0.25);
   }
-  /** Spotted: a horn, held down. */
-  horn() {
-    for (const f of [349, 440]) this.tone(f, 1.1, { type: "sawtooth", vol: 0.14, attack: 0.02 });
+  /** Spotted by a Smiler: a laugh with too many teeth in it. */
+  cackle() {
+    for (let i = 0; i < 9; i++) this.tone(330 - i * 17 + (i % 2) * 40, 0.11, { type: "sawtooth", vol: 0.15, to: 170, delay: i * 0.125, attack: 0.015 });
+    this.play("childwhisper", { vol: 0.6, rate: 0.6, verb: 0.8 });
   }
   /** Music cut dead: a needle off a record. */
   scratch() {
@@ -588,7 +589,7 @@ export class Sound {
 
   /**
    * Something close by, heard from its direction (call it now and then while one is near):
-   * the Bacteria's wet, uneven steps, a Crawler's skittering, the Headlights' engine, the Runner's feet.
+   * the Bacteria's wet, uneven steps, a Crawler's skittering, a Smiler's teeth chattering, the Runner's feet.
    */
   presence(kind: string, pan: number, vol: number) {
     const p = Math.max(-1, Math.min(1, pan));
@@ -598,8 +599,11 @@ export class Sound {
     } else if (kind === "crawler") {
       const n = 4 + Math.floor(Math.random() * 5);
       for (let i = 0; i < n; i++) this.tone(900 + Math.random() * 1400, 0.025, { type: "square", vol: vol * 0.05, pan: p, delay: i * (0.04 + Math.random() * 0.05) });
-    } else if (kind === "headlights") {
-      this.tone(48 + Math.random() * 8, 0.9, { type: "sawtooth", vol: vol * 0.12, pan: p, to: 44, attack: 0.15 });
+    } else if (kind === "smiler") {
+      // teeth, chattering
+      const n = 6 + Math.floor(Math.random() * 8);
+      for (let i = 0; i < n; i++) this.tone(1500 + Math.random() * 500, 0.018, { type: "square", vol: vol * 0.07, pan: p, delay: i * 0.062 });
+      if (Math.random() < 0.18) this.play("childwhisper", { vol: vol * 0.6, pan: p, rate: 0.7, verb: 0.8 });
     } else if (kind === "runner") {
       this.play("footsteps", { vol: vol * 0.9, pan: p, verb: 0.4, rate: 1.4 });
     }

@@ -42,7 +42,7 @@ export interface Booth {
 export type MonsterState = "away" | "roam" | "hunt" | "lit" | "lure" | "popped" | "investigate" | "search" | "ceiling" | "sniff" | "patrol" | "stuck";
 
 /** What kind of party guest: the classic one, a fast clown, or a ghost that drifts through walls. */
-export type MonsterKind = "guest" | "clown" | "ghost" | "bacteria" | "crawler" | "headlights" | "runner";
+export type MonsterKind = "guest" | "clown" | "ghost" | "bacteria" | "crawler" | "smiler" | "runner";
 
 export interface Monster {
   id: string;
@@ -106,7 +106,7 @@ export interface Player {
   loud?: number;
   /** this level's own gauge, 0..100: sanity (Level 0), air (Level 1) */
   gauge?: number;
-  /** Level 2: how close the headlights are to spotting this player, 0..1 */
+  /** Level 2: how close a Smiler is to spotting this player, 0..1 */
   expose?: number;
   /** Level 4: how long this player has been looking at the Runner, 0..1 (1 = it rages) */
   gaze?: number;

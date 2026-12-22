@@ -21,7 +21,7 @@ sonar, a car-park handset, the FunTime staff pager and a red emergency beacon.
 | --- | --- | --- | --- |
 | 0 · The Yellow Rooms | the **Bacteria** feels movement | **freeze**: hold the phone dead still while it sniffs you | follow the hum to the pieces; almond water keeps you sane |
 | 1 · The Caves | **Crawlers** are blind but hear feet and voices | step softly, don't talk, move when the cave roars | lamp off to see crystals; carry them to the Lift one at a time before your **air** runs out |
-| 2 · The Car Park | **Headlights** patrol loops with long beams | stay out of the light, break their line of sight | 5 coins at a pay machine, then get the ticket through the **barrier** at the Lift |
+| 2 · The Car Park | **Smilers** drift round loops: eyes and teeth in the dark, drawn to light | torch off; if you can see the smile it can see you, so get out of sight | 5 coins at a pay machine, then get the ticket through the **barrier** at the Lift |
 | 3 · Play Fun =) | **party guests** move when nobody's looking | keep them on camera; stand still when the **music stops** | win one at a booth game, find the rest in the dark |
 | 4 · Run For Your Life | the **Runner** | **don't look at it**; drop barricades behind you | follow the arrow to each ticket before its time runs out |
 
