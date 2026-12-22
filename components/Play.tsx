@@ -13,7 +13,7 @@ import type { Session } from "@/lib/session";
 import { availableAction, barrier, GAME_WIN, goalOf, LIFT_ROOM, LIFT_TIME, MAX_CRUMBS, MIN_CRUMBS, startLevel } from "@/lib/sim";
 import { SNIFF_TIME, STILL } from "@/lib/ai";
 import { levelOf, LEVELS } from "@/lib/levels";
-import { mic, micLevel, startMic, stopMic } from "@/lib/mic";
+import { mic, micLevel, setMic } from "@/lib/mic";
 import type { GameEvent, GameState, MonsterKind, Phase, Player } from "@/lib/types";
 import { enableSensors } from "./Lobby";
 import { BoothGame, EndCard, Gadget, Gauges, GoalNote, LevelBrief, LiftTag, type LiftInfo, Prompt, type GaugeInfo, type Goal, type PromptInfo } from "./GameHud";
@@ -540,14 +540,13 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           if (mine) setBooth(null);
           if (mine && e.text === "NO AIR") {
             // nothing got you: you just ran out
-            sound.breath(0, 0.7);
-            sound.deny();
+            sound.gasp();
             vibrate([400, 100, 400]);
             if (e.kind === "caught") showCard({ kind: "caught", tag: "OUT OF AIR", title: "YOU BLACKED OUT", sub: `${e.n} left. Get to the Lift or a blue pocket.`, dur: 3.2 });
           } else if (mine) {
             const m = s?.monsters.find((mm) => mm.name === e.text);
             jump.current = { at: performance.now() / 1000, tint: m?.tint ?? "#ff4fa3", kind: m?.kind };
-            sound.caught();
+            sound.caught(m?.kind);
             setShake(1);
             setTimeout(() => setShake(0), 550);
             vibrate([250, 80, 350]);
@@ -581,7 +580,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           }
           break;
         case "popper":
-          sound.popper();
+          sound.lure(levelOf(s?.level).n);
           {
             const lure = levelOf(s?.level).lure;
             toast(mine ? `${lure} THROWN · THEY'LL FOLLOW IT` : `${who} USED A ${lure}`, "#ff9fd0");
@@ -601,7 +600,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
               setTimeout(() => sound.say("Lights out. Enjoy the party."), 1800);
               showCard({ kind: "blackout", tag: `BLACKOUT #${e.n}`, title: "LIGHTS OUT", sub: `They come out in the dark. ${e.text ? e.text + " somewhere in the house." : ""}`, dur: 4.2 });
             } else showCard({ kind: "blackout", tag: `LEVEL ${L.n} · ${L.name}`, title: L.n === 4 ? "IT'S BEHIND YOU" : "LIGHTS OUT", sub: e.text ?? "", dur: 4.2 });
-            if (/[a-z]{4}/i.test(L.pa)) setTimeout(() => sound.say(L.pa.toLowerCase()), 1800);
+            if (L.n >= 2 && /[a-z]{4}/i.test(L.pa)) setTimeout(() => sound.say(L.pa.toLowerCase()), 1800);
           }
           setBrief(null);
           vibrate([400, 100, 200]);
@@ -664,9 +663,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           break;
         case "sniff":
           if (mine) {
-            sound.growl(0);
-            sound.breath(0, 0.8);
-            setTimeout(() => sound.breath(0.3, 0.8), 2400);
+            sound.sniff();
             // (no buzzing now: the phone's own buzz would feel like moving)
           }
           break;
@@ -689,7 +686,8 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           break;
         case "carry":
           if (mine) {
-            sound.prize();
+            if (e.text === "crystal") sound.crystal();
+            else sound.prize();
             toast(e.text === "crystal" ? "CRYSTAL · CARRY IT TO THE LIFT" : "TICKET · TAKE IT TO THE BARRIER", "#ffd23f");
             vibrate([40, 40, 40]);
           } else toast(`${who} HAS A ${e.text === "crystal" ? "CRYSTAL" : "TICKET"}`, "#ffd23f");
@@ -708,7 +706,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           break;
         case "air":
           if (mine) {
-            sound.breath(0, 0.6);
+            sound.gasp();
             toast(e.text ?? "AIR LOW", "#6fb4ff");
             vibrate([80, 80, 80]);
           }
@@ -719,11 +717,14 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           else toast(`${who} HAS BEEN SPOTTED`, "#ffb347");
           break;
         case "lost_you":
-          if (mine) toast("IT LOST YOU", "#7dffa8");
+          if (mine) {
+            sound.away();
+            toast("IT LOST YOU", "#7dffa8");
+          }
           break;
         case "statues":
           if (e.text === "stop") sound.scratch();
-          else sound.say("Musical statues!");
+          else sound.say("Musical statues!", false);
           break;
         case "moved":
           sound.scream();
@@ -739,7 +740,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           if (mine) toast("BARRICADED · KEEP WALKING", "#ffcf9a");
           break;
         case "breakin":
-          if (dist(local.current, { x: e.x!, y: e.y! }) < 12) sound.barricade();
+          if (dist(local.current, { x: e.x!, y: e.y! }) < 12) sound.smash();
           toast("IT BROKE THROUGH", "#ff3a3a");
           break;
         case "game":
@@ -968,12 +969,12 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       sensors.setTorch(flashOn && dark);
 
       // --- nearest threat
-      let nearest: { d: number; rel: number; kind: MonsterKind } | null = null;
+      let nearest: { d: number; rel: number; kind: MonsterKind; state: string } | null = null;
       if (dark) {
         for (const m of s.monsters) {
           if (m.state === "popped" || m.state === "away") continue;
           const d = dist(L, m);
-          if (!nearest || d < nearest.d) nearest = { d, rel: angleDiff(heading, bearing(L, m)), kind: m.kind };
+          if (!nearest || d < nearest.d) nearest = { d, rel: angleDiff(heading, bearing(L, m)), kind: m.kind, state: m.state };
         }
       }
       const sk = scaleOf(s.settings.radius);
@@ -990,7 +991,8 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       if (world3d.current) world3d.current.exposure = sensors.stream ? clamp(0.55 + L.lum * 0.9, 0.55, 1.3) : 1;
 
       // --- the microphone (only a loudness number is sent)
-      session.noise = s.settings.mic && dark ? micLevel(dt) : 0;
+      setMic(mic.allowed && s.settings.mic && (dark || s.phase === "flicker"), sound);
+      session.noise = s.settings.mic && dark ? micLevel(dt, sound) : 0;
       // how much the phone moves (holding still is a rule on some levels); a joystick player's walking speed counts
       session.motion = !useStick && sensors.motion ? sensors.shake : undefined;
 
@@ -1163,7 +1165,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       // a guest has just started hunting YOU: it growls, from its direction
       for (const m of s.monsters) {
         const huntingMe = m.state === "hunt" && m.target === session.myId;
-        if (huntingMe && !L.hunters.has(m.id)) sound.growl(Math.sin((angleDiff(heading, bearing(L, m)) * Math.PI) / 180));
+        if (huntingMe && !L.hunters.has(m.id)) sound.growl(Math.sin((angleDiff(heading, bearing(L, m)) * Math.PI) / 180), m.kind);
         if (huntingMe) L.hunters.add(m.id);
         else L.hunters.delete(m.id);
       }
@@ -1178,8 +1180,10 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
           sound.musicBox(pan, vol);
           T.note = now + 0.28 + (nearest.d / hear) * 0.45;
         } else {
-          sound.presence(nearest.kind, pan, vol * 1.6);
-          T.note = now + (nearest.kind === "runner" ? 0.5 : nearest.kind === "smiler" ? 0.85 : 1.1) + (nearest.d / hear) * 1.2;
+          sound.presence(nearest.kind, pan, vol * 1.6, nearest.d / hear, nearest.state);
+          // (about as long as each one's recording, so they follow on instead of piling up)
+          const run = nearest.state === "hunt";
+          T.note = now + (nearest.kind === "runner" ? (run ? 1.85 : 0.8) : nearest.kind === "smiler" ? (run ? 1.3 : 2.2) : nearest.kind === "crawler" ? 2.4 : run ? 0.65 : 1.1) + (nearest.d / hear) * 1.2;
         }
       }
       // something close that you can't see: it breathes on the side it's on
@@ -1382,6 +1386,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       xr.current?.end();
       removeEventListener("keydown", kd);
       removeEventListener("keyup", ku);
+      setMic(false, sound);
       document.documentElement.classList.remove("in-play", "lean");
       trkRO?.disconnect();
     };
@@ -1397,8 +1402,7 @@ export default function Play({ session, sensors, sound, onExit }: { session: Ses
       return;
     }
     flash.current = !flash.current;
-    sound.click();
-    sound.tone(flash.current ? 1400 : 700, 0.05, { type: "square", vol: 0.06, delay: 0.03 });
+    sound.torch(flash.current);
   }, [session, sound, toast]);
   const toggleFlashRef = useRef(toggleFlash);
   toggleFlashRef.current = toggleFlash;

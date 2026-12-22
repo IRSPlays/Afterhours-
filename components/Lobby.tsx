@@ -1,6 +1,6 @@
 "use client";
 
-import { mic, startMic } from "@/lib/mic";
+import { mic, askMic } from "@/lib/mic";
 import { LEVELS, levelOf } from "@/lib/levels";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Sound } from "@/lib/audio";
@@ -23,7 +23,7 @@ export async function enableSensors(sensors: Sensors, sound: Sound, video: HTMLV
   await Promise.all([sensors.startCompass(), sensors.startMotion()]);
   if (video) await sensors.startCamera(video);
   // the microphone, for monsters that hear (asked once, from the same tap; only loudness is ever used)
-  await startMic();
+  await askMic();
 }
 
 function Checks({ sensors, needGps, needSteps }: { sensors: Sensors; needGps: boolean; needSteps: boolean }) {
@@ -47,8 +47,8 @@ function Checks({ sensors, needGps, needSteps }: { sensors: Sensors; needGps: bo
           <b>{sensors.motion ? "✓" : "…"}</b> STEP SENSOR <em>{sensors.motion ? `${sensors.steps} STEPS · WALK A FEW TO TEST` : "WAITING FOR MOTION"}</em>
         </div>
       )}
-      <div className={`check ${mic.on ? "ok" : mic.err ? "bad" : "wait"}`}>
-        <b>{mic.on ? "✓" : mic.err ? "✕" : "…"}</b> MICROPHONE <em>{mic.on ? "MONSTERS CAN HEAR YOU" : mic.err ? "BLOCKED · THEY'LL ONLY HEAR FOOTSTEPS" : "WAITING"}</em>
+      <div className={`check ${mic.allowed ? "ok" : mic.err ? "bad" : "wait"}`}>
+        <b>{mic.allowed ? "✓" : mic.err ? "✕" : "…"}</b> MICROPHONE <em>{mic.allowed ? "MONSTERS CAN HEAR YOU" : mic.err ? "BLOCKED · THEY'LL ONLY HEAR FOOTSTEPS" : "WAITING"}</em>
       </div>
       <div className={`check ${cmp}`}>
         <b>{sym(cmp)}</b> COMPASS <em>{sensors.compass ? `${Math.round(sensors.rawHeading)}°` : "MOVE YOUR PHONE / DRAG TO LOOK"}</em>
